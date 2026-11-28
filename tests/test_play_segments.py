@@ -29,6 +29,7 @@ from app.play_segments import (
     segments,
 )
 from scripts.narrator_candidates import narrator_for
+from scripts.write_play_segments import _record
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
@@ -432,6 +433,7 @@ class TestTheSegmentsFile:
             "player": "Julián Álvarez",
             "location": [63.2, 68.2],
             "end_location": [99.3, 54.9],
+            "recipient": "Alexis Mac Allister",
         }
         assert records["3750191"]["records"][GOAL_SHOT["3750191"]] == {
             "index": 1971,
@@ -491,6 +493,32 @@ class TestTheSegmentsFile:
                     assert record["outcome"] == event["shot"]["outcome"]["name"]
                 else:
                     assert "outcome" not in record
+                if record["type"] == "Pass" and "outcome" not in event["pass"]:
+                    assert record["recipient"] == event["pass"]["recipient"]["name"]
+                else:
+                    assert "recipient" not in record
+
+    def test_an_incomplete_pass_carries_no_recipient(self):
+        """StatsBomb leaves `pass.outcome` out of a completed pass, and an
+        incomplete pass can still name a recipient in the raw record."""
+        events = json.loads(
+            (RAW / "events" / "3869685.json").read_text(encoding="utf-8")
+        )
+        incomplete = [
+            event for event in events
+            if event["type"]["name"] == "Pass"
+            and "outcome" in event["pass"] and "recipient" in event["pass"]
+        ]
+        assert incomplete
+        for event in incomplete:
+            assert "recipient" not in _record(event)
+        complete = next(
+            event for event in events
+            if event["type"]["name"] == "Pass" and "outcome" not in event["pass"]
+        )
+        assert _record(complete)["recipient"] == (
+            complete["pass"]["recipient"]["name"]
+        )
 
     def test_each_match_has_one_shot_and_it_is_the_goal(self):
         document = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))
@@ -531,7 +559,7 @@ class TestTheSegmentsFile:
         assert "Peter Reid" not in slot_doc["names"]
         assert "Peter Reid" not in slot_doc["flag_from"]
 
-    def test_flag_from_is_the_later_of_the_saying_and_the_first_draw(self):
+    def test_flag_from_is_the_saying_never_before_the_first_draw(self):
         document = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))
         for match_id, key in EVERY_SLOT:
             text, facts, persona, side = slot_inputs(match_id, key)
@@ -540,19 +568,31 @@ class TestTheSegmentsFile:
             slot_doc = entry["slots"][key]
             assert set(slot_doc["flag_from"]) == set(slot_doc["names"])
             for player, at in slot_doc["flag_from"].items():
-                after = next(
+                said = first[player]["at"]
+                holding = [
                     n for n, segment in enumerate(slot_doc["segments"])
-                    if segment["start_char"] >= first[player]["at"]
-                )
+                    if segment["start_char"] <= said < segment["end_char"]
+                ]
+                after = [
+                    n for n, segment in enumerate(slot_doc["segments"])
+                    if segment["start_char"] > said
+                ]
                 drawn = min(
                     n for event_id, n in slot_doc["draw_from"].items()
-                    if entry["records"][event_id]["player"] == player
+                    if player in (
+                        entry["records"][event_id]["player"],
+                        entry["records"][event_id].get("recipient"),
+                    )
                 )
-                assert at == max(after, drawn), (match_id, key, player)
+                assert at == max((holding or after)[0], drawn), (
+                    match_id, key, player,
+                )
 
-    def test_the_2022_flag_waits_for_the_segment_after_the_name(self):
-        slot_doc = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))[
+    def test_di_marias_flag_is_at_set_up_di_maria_in_every_2022_slot(self):
+        slots = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))[
             "matches"
-        ]["3869685"]["slots"]["storyteller_neutral"]
-        assert slot_doc["segments"][5]["said"] == "set up Di María"
-        assert slot_doc["flag_from"]["Ángel Fabián Di María Hernández"] == 6
+        ]["3869685"]["slots"]
+        assert len(slots) == 3
+        for key, slot_doc in slots.items():
+            at = slot_doc["flag_from"]["Ángel Fabián Di María Hernández"]
+            assert slot_doc["segments"][at]["said"] == "set up Di María", key

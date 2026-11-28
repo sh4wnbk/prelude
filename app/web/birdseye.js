@@ -2,39 +2,42 @@
  *
  * It knows these primitives and nothing about what they stand for:
  *
- *   dot     an actor: a filled circle, plain or with an embedded X
- *           (`crossed`)
- *   object  an object path: a solid straight line from `at` to `to`, with an
- *           arrowhead; with `endBurst` it ends in an attempt burst at `to`
- *   actor   an actor path: a dashed straight line from `at` to `to`, with an
- *           arrowhead
- *   burst   an attempt burst at `at`
- *   ring    a beat ring at `at`, with an embedded X when `crossed`
- *   flag    a name on a dark pill, on a thin stem, at an actor's latest mark
- *   pulse   a ring that grows and fades where a step ends, once per step
+ *   actor circle   a filled circle at a mark's `at`, plain or with an
+ *                  embedded X (`crossed`); every mark has one
+ *   object path    a solid straight line from `at` to `line.to`, with an
+ *                  arrowhead
+ *   actor path     the same line dashed (`line.dashed`)
+ *   end circle     a second actor circle at `line.to` (`end`)
+ *   beat ring      a ring around the actor circle (`ring`)
+ *   attempt burst  a larger burst that glows, at `line.to` (`line.burst`);
+ *                  its line runs on into it rather than stopping short
+ *   flag           a name on a dark pill, on a thin stem, at an actor's
+ *                  latest circle
+ *   pulse          a ring that grows and fades where a step ends
  *
  * `create(svg, {steps, marks, flags})`. `steps` are the start times of the
- * steps, in milliseconds and in order. A mark is {id, kind, at, to, crossed,
- * endBurst, tone, step, actor, actorAt}: it is drawn from `steps[step]` on,
- * in `tone`. A flag is {actor, text, tone, fromStep}: it is drawn from
- * `steps[fromStep]` on, at the `actorAt` of that actor's latest drawn mark.
+ * steps, in milliseconds and in order. A mark is {id, step, at, tone,
+ * crossed, actor, ring, line, end}, with `line` null or {to, dashed, burst}
+ * and `end` null or {actor, tone, crossed}. A flag is {actor, text, tone,
+ * fromStep}.
  *
  * Sizes are screen pixels, turned into the surface's units each time a
- * picture is drawn, so a 1px border is one pixel at any size. Every line and
- * ring has a thin dark outline. A line that ends on a drawn node stops at
- * the node's radius plus 4px, so its arrowhead sits outside the node.
+ * picture is drawn. Every line, ring and circle has a thin dark outline. A
+ * line that ends on a drawn circle or ring stops at its radius plus 4px, so
+ * the arrowhead sits outside it.
  *
- * `picture(ms)` redraws with every mark whose step has started, and answers
- * {drawn, current}: the ids drawn, and the latest step started (-1 before
- * the first). The current step's marks, and the flags of the actors in it,
- * are drawn at full opacity and everything earlier at 40%. When the current
- * step changes and it has marks, a pulse grows on the node it ends at, except
- * under prefers-reduced-motion.
+ * **The current step** is the latest step started that has at least one
+ * mark: a step with none never becomes current. `picture(ms)` answers
+ * {drawn, current}. The current step's marks, and the flags of the actors in
+ * it, are at full opacity and everything earlier at 40%. When the current
+ * step changes, a pulse grows on the point it ends at, except under
+ * prefers-reduced-motion.
  *
- * A flag goes above its mark; where its box would meet another flag, a node
- * or the edge of the surface, it goes below, then the stem lengthens in steps
- * of 8px, above then below, until it meets nothing. Only if no length works
- * is the flag moved sideways and the same lengths tried again.
+ * **A flag** goes above its actor's latest circle; where its box would meet
+ * a drawn line, a circle, a ring, a burst, another flag or the edge of the
+ * surface, it goes below, then the stem lengthens in 8px steps, above then
+ * below. Only if no length works is it moved sideways and the lengths tried
+ * again.
  *
  * The surface is the adapter's. This file adds its layers to it and changes
  * nothing else there.
@@ -46,6 +49,7 @@
   var OUTLINE = "#0b140d";
   var PILL = "#111813";
   var DIM = 0.4;
+  var made = 0;
 
   // In screen pixels.
   var LINE = 2;
@@ -53,13 +57,15 @@
   var HEAD_LENGTH = 8;
   var HEAD_WIDTH = 7;
   var CLEARANCE = 4;
-  var RADIUS = { dot: 5, ring: 9, burst: 10 };
+  var RADIUS = { dot: 5, ring: 9, burst: 16 };
+  var GLOW = 4;
   var FONT = 11;
   var PAD_X = 6;
   var PILL_HEIGHT = 17;
   var STEM = 12;
   var STEM_STEP = 8;
-  var STEM_TRIES = 14;
+  var STEM_TRIES = 20;
+  var SHIFTS = [0, -1, 1, -2, 2];
   var PULSE_GROWTH = 14;
   var PULSE_MS = 900;
 
@@ -82,19 +88,60 @@
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   }
 
+  // Whether the segment from (x1, y1) to (x2, y2) touches the box, which is
+  // the Liang-Barsky clip run only as far as its answer.
+  function crosses(segment, box) {
+    var x1 = segment[0], y1 = segment[1];
+    var dx = segment[2] - x1, dy = segment[3] - y1;
+    var p = [-dx, dx, -dy, dy];
+    var q = [x1 - box.x, box.x + box.w - x1, y1 - box.y, box.y + box.h - y1];
+    var t0 = 0, t1 = 1;
+    for (var i = 0; i < 4; i += 1) {
+      if (p[i] === 0) {
+        if (q[i] < 0) return false;
+      } else {
+        var t = q[i] / p[i];
+        if (p[i] < 0) {
+          if (t > t1) return false;
+          if (t > t0) t0 = t;
+        } else {
+          if (t < t0) return false;
+          if (t < t1) t1 = t;
+        }
+      }
+    }
+    return true;
+  }
+
+  function grow(box, by) {
+    return { x: box.x - by, y: box.y - by, w: box.w + 2 * by, h: box.h + 2 * by };
+  }
+
   function create(svg, plan) {
     var steps = plan.steps;
     var marks = plan.marks;
     var flags = plan.flags || [];
+    var prefix = "birdseye" + (made += 1) + "-";
 
+    var marked = {};
     marks.forEach(function (mark) {
-      if (["dot", "object", "actor", "burst", "ring"].indexOf(mark.kind) < 0) {
-        throw new Error("no primitive called " + mark.kind);
-      }
       if (!(mark.step >= 0 && mark.step < steps.length)) {
         throw new Error("mark " + mark.id + " has no step");
       }
+      if ((mark.end || (mark.line && mark.line.burst)) && !mark.line) {
+        throw new Error("mark " + mark.id + " has an end but no line");
+      }
+      marked[mark.step] = true;
     });
+
+    var defs = el("defs", {});
+    var glow = el("filter", {
+      id: prefix + "glow", x: "-100%", y: "-100%", width: "300%", height: "300%",
+    });
+    var blur = el("feGaussianBlur", { stdDeviation: 1 });
+    glow.appendChild(blur);
+    defs.appendChild(glow);
+    svg.appendChild(defs);
 
     var layers = {};
     ["paths", "nodes", "flags", "pulse"].forEach(function (name) {
@@ -115,27 +162,15 @@
       return Math.max(view.w / rect.width, view.h / rect.height);
     }
 
-    // Where a mark's node is, and its kind, or null for a bare line.
-    function nodeOf(mark) {
-      if (mark.kind === "dot" || mark.kind === "ring" || mark.kind === "burst") {
-        return { at: mark.at, kind: mark.kind };
-      }
-      if (mark.endBurst) return { at: mark.to, kind: "burst" };
-      return null;
-    }
-
-    // The point a step ends at: the end of its last mark.
-    function endOf(mark) {
-      return mark.kind === "object" || mark.kind === "actor" ? mark.to : mark.at;
-    }
-
     function clear(layer) {
       while (layer.firstChild) layer.removeChild(layer.firstChild);
     }
 
     function current(ms) {
       var found = -1;
-      steps.forEach(function (start, n) { if (start <= ms) found = n; });
+      steps.forEach(function (start, n) {
+        if (start <= ms && marked[n]) found = n;
+      });
       return found;
     }
 
@@ -144,45 +179,60 @@
       var u = unitsPerPixel(view);
       var now = current(ms);
       ["paths", "nodes", "flags"].forEach(function (name) { clear(layers[name]); });
+      blur.setAttribute("stdDeviation", String(GLOW * u));
 
       var drawn = marks.filter(function (mark) { return steps[mark.step] <= ms; });
+
+      // Every node drawn: circles, rings and bursts, with the extent each
+      // claims, outline included.
       var nodes = [];
       drawn.forEach(function (mark) {
-        var node = nodeOf(mark);
-        if (node) {
-          nodes.push({
-            at: node.at, kind: node.kind, mark: mark,
-            r: (RADIUS[node.kind] + RIM) * u,
-          });
+        nodes.push({ kind: "dot", at: mark.at, mark: mark, actor: mark.actor,
+                     tone: mark.tone, crossed: mark.crossed });
+        if (mark.ring) nodes.push({ kind: "ring", at: mark.at, mark: mark, tone: mark.tone });
+        if (mark.end) {
+          nodes.push({ kind: "dot", at: mark.line.to, mark: mark, actor: mark.end.actor,
+                       tone: mark.end.tone, crossed: mark.end.crossed });
         }
+        if (mark.line && mark.line.burst) {
+          nodes.push({ kind: "burst", at: mark.line.to, mark: mark, tone: mark.tone });
+        }
+      });
+      nodes.forEach(function (node) {
+        node.r = (RADIUS[node.kind] + RIM) * u;
       });
 
       function opacity(step) { return step === now ? 1 : DIM; }
 
-      function group(layer, mark) {
+      function group(layer, mark, extra) {
         var g = el("g", {
-          "data-mark": mark.id, "data-kind": mark.kind,
-          "data-step": mark.step, opacity: opacity(mark.step),
+          "data-mark": mark.id, "data-step": mark.step, opacity: opacity(mark.step),
         });
+        for (var key in extra) {
+          if (Object.prototype.hasOwnProperty.call(extra, key)) g.setAttribute(key, extra[key]);
+        }
         layers[layer].appendChild(g);
         return g;
       }
 
+      var segments = [];
+
       function line(mark) {
-        var g = group("paths", mark);
-        var x1 = mark.at[0], y1 = mark.at[1], x2 = mark.to[0], y2 = mark.to[1];
-        // A line ending on a node aims at the node's centre and stops short
-        // of it; where two nodes sit there, the larger one decides.
+        var g = group("paths", mark, { "data-line": mark.line.dashed ? "actor" : "object" });
+        var x1 = mark.at[0], y1 = mark.at[1];
+        var x2 = mark.line.to[0], y2 = mark.line.to[1];
         var stop = 0;
-        nodes.forEach(function (node) {
-          var ex = node.at[0] - mark.to[0], ey = node.at[1] - mark.to[1];
-          if (Math.sqrt(ex * ex + ey * ey) < 0.6 &&
-              node.r + CLEARANCE * u > stop) {
-            stop = node.r + CLEARANCE * u;
-            x2 = node.at[0];
-            y2 = node.at[1];
-          }
-        });
+        if (!mark.line.burst) {
+          nodes.forEach(function (node) {
+            if (node.kind === "burst") return;
+            var ex = node.at[0] - mark.line.to[0], ey = node.at[1] - mark.line.to[1];
+            if (Math.sqrt(ex * ex + ey * ey) < 0.6 && node.r + CLEARANCE * u > stop) {
+              stop = node.r + CLEARANCE * u;
+              x2 = node.at[0];
+              y2 = node.at[1];
+            }
+          });
+        }
         var dx = x2 - x1, dy = y2 - y1;
         var length = Math.sqrt(dx * dx + dy * dy) || 1;
         var ux = dx / length, uy = dy / length;
@@ -191,14 +241,14 @@
         var head = HEAD_LENGTH * u;
         var baseX = tipX - ux * head, baseY = tipY - uy * head;
         var width = LINE * u;
-        var dash = mark.kind === "actor" ? (5 * u) + " " + (3.5 * u) : null;
+        var dash = mark.line.dashed ? (5 * u) + " " + (3.5 * u) : null;
         var under = {
           x1: x1, y1: y1, x2: baseX, y2: baseY, stroke: OUTLINE,
-          "stroke-width": width + 2 * RIM * u, "stroke-linecap": "butt",
+          "stroke-width": width + 2 * RIM * u, "data-under": "",
         };
         var over = {
           x1: x1, y1: y1, x2: baseX, y2: baseY, stroke: mark.tone,
-          "stroke-width": width, "stroke-linecap": "butt",
+          "stroke-width": width,
         };
         if (dash) { under["stroke-dasharray"] = dash; over["stroke-dasharray"] = dash; }
         g.appendChild(el("line", under));
@@ -213,6 +263,7 @@
           fill: mark.tone, stroke: OUTLINE, "stroke-width": RIM * u,
           "stroke-linejoin": "round", "data-head": "",
         }));
+        segments.push([x1, y1, tipX, tipY]);
       }
 
       function cross(g, x, y, r, tone, rim) {
@@ -232,19 +283,20 @@
       }
 
       function node(entry) {
-        var mark = entry.mark;
-        var g = group("nodes", mark);
         var x = entry.at[0], y = entry.at[1];
-        g.setAttribute("data-node", entry.kind);
-        g.setAttribute("data-cx", String(x));
-        g.setAttribute("data-cy", String(y));
-        g.setAttribute("data-r", String(entry.r));
+        var g = group("nodes", entry.mark, {
+          "data-node": entry.kind, "data-cx": String(x), "data-cy": String(y),
+          "data-r": String(entry.r),
+        });
         if (entry.kind === "dot") {
+          g.setAttribute("data-actor", entry.actor || "");
+          g.setAttribute("data-crossed", entry.crossed ? "true" : "false");
+          g.setAttribute("data-tone", entry.tone);
           g.appendChild(el("circle", {
-            cx: x, cy: y, r: RADIUS.dot * u, fill: mark.tone,
+            cx: x, cy: y, r: RADIUS.dot * u, fill: entry.tone,
             stroke: OUTLINE, "stroke-width": RIM * u,
           }));
-          if (mark.crossed) cross(g, x, y, RADIUS.dot * u, OUTLINE, false);
+          if (entry.crossed) cross(g, x, y, RADIUS.dot * u, OUTLINE, false);
         } else if (entry.kind === "ring") {
           var r = RADIUS.ring * u;
           g.appendChild(el("circle", {
@@ -252,45 +304,49 @@
             "stroke-width": (LINE + 2 * RIM) * u,
           }));
           g.appendChild(el("circle", {
-            cx: x, cy: y, r: r, fill: "none", stroke: mark.tone,
+            cx: x, cy: y, r: r, fill: "none", stroke: entry.tone,
             "stroke-width": LINE * u,
           }));
-          if (mark.crossed) cross(g, x, y, RADIUS.dot * u, mark.tone, true);
         } else {
+          g.setAttribute("data-tone", entry.tone);
           g.appendChild(el("circle", {
-            cx: x, cy: y, r: 3 * u, fill: mark.tone,
+            cx: x, cy: y, r: RADIUS.burst * u, fill: entry.tone,
+            "fill-opacity": 0.6, filter: "url(#" + prefix + "glow)", "data-glow": "",
+          }));
+          g.appendChild(el("circle", {
+            cx: x, cy: y, r: 5 * u, fill: entry.tone,
             stroke: OUTLINE, "stroke-width": RIM * u,
           }));
-          for (var n = 0; n < 8; n += 1) {
-            var a = (Math.PI / 4) * n;
+          for (var n = 0; n < 10; n += 1) {
+            var a = (Math.PI / 5) * n;
             var ray = {
-              x1: x + Math.cos(a) * 5 * u, y1: y + Math.sin(a) * 5 * u,
+              x1: x + Math.cos(a) * 8 * u, y1: y + Math.sin(a) * 8 * u,
               x2: x + Math.cos(a) * RADIUS.burst * u,
               y2: y + Math.sin(a) * RADIUS.burst * u,
               "stroke-linecap": "round",
             };
             g.appendChild(el("line", Object.assign({}, ray, {
-              stroke: OUTLINE, "stroke-width": (LINE + 2 * RIM) * u,
+              stroke: OUTLINE, "stroke-width": (2.5 + 2 * RIM) * u,
             })));
             g.appendChild(el("line", Object.assign({}, ray, {
-              stroke: mark.tone, "stroke-width": LINE * u,
+              stroke: entry.tone, "stroke-width": 2.5 * u,
             })));
           }
         }
       }
 
-      drawn.forEach(function (mark) {
-        if (mark.kind === "object" || mark.kind === "actor") line(mark);
+      drawn.forEach(function (mark) { if (mark.line) line(mark); });
+      ["ring", "dot", "burst"].forEach(function (kind) {
+        nodes.forEach(function (entry) { if (entry.kind === kind) node(entry); });
       });
-      nodes.forEach(node);
 
-      // Flags: each actor at its latest drawn mark, earliest flag placed first.
+      // Flags: each actor at its latest drawn circle, earliest flag first.
       var latest = {};
       var inStep = {};
-      drawn.forEach(function (mark) {
-        if (!mark.actor) return;
-        latest[mark.actor] = mark;
-        if (mark.step === now) inStep[mark.actor] = true;
+      nodes.forEach(function (entry) {
+        if (entry.kind !== "dot" || !entry.actor) return;
+        latest[entry.actor] = entry;
+        if (entry.mark.step === now) inStep[entry.actor] = true;
       });
       var shown = flags.filter(function (flag) {
         return now >= flag.fromStep && latest[flag.actor];
@@ -303,10 +359,10 @@
           w: 2 * entry.r, h: 2 * entry.r,
         };
       });
+      var reach = (Math.max(HEAD_WIDTH, LINE + 2 * RIM) / 2 + 1) * u;
 
       shown.forEach(function (flag) {
-        var mark = latest[flag.actor];
-        var anchor = mark.actorAt;
+        var anchor = latest[flag.actor].at;
         var g = el("g", {
           "data-flag": flag.actor,
           opacity: inStep[flag.actor] || flag.fromStep === now ? 1 : DIM,
@@ -332,12 +388,14 @@
           if (candidate.y < view.y || candidate.y + candidate.h > view.y + view.h) {
             return false;
           }
+          var wide = grow(candidate, reach);
           return !taken.some(function (other) { return meets(candidate, other); }) &&
-                 !obstacles.some(function (other) { return meets(candidate, other); });
+                 !obstacles.some(function (other) { return meets(candidate, other); }) &&
+                 !segments.some(function (one) { return crosses(one, wide); });
         }
 
         var chosen = null;
-        [0, -1, 1].some(function (side) {
+        SHIFTS.some(function (side) {
           for (var k = 0; k < STEM_TRIES && !chosen; k += 1) {
             var stem = (STEM + STEM_STEP * k) * u;
             var shift = side * (w / 2 + CLEARANCE * u);
@@ -372,27 +430,25 @@
 
       if (now !== lastCurrent && now >= 0 && !reducedMotion()) {
         var ending = drawn.filter(function (mark) { return mark.step === now; });
-        if (ending.length) {
-          var last = ending[ending.length - 1];
-          var at = endOf(last);
-          var r0 = RADIUS.ring * u;
-          var ring = el("circle", {
-            cx: at[0], cy: at[1], r: r0, fill: "none", stroke: last.tone,
-            "stroke-width": LINE * u, "data-pulse": "",
-          });
-          ring.appendChild(el("animate", {
-            attributeName: "r", from: r0, to: r0 + PULSE_GROWTH * u,
-            dur: PULSE_MS + "ms", fill: "freeze",
-          }));
-          ring.appendChild(el("animate", {
-            attributeName: "opacity", from: 0.9, to: 0,
-            dur: PULSE_MS + "ms", fill: "freeze",
-          }));
-          layers.pulse.appendChild(ring);
-          window.setTimeout(function () {
-            if (ring.parentNode) ring.parentNode.removeChild(ring);
-          }, PULSE_MS + 50);
-        }
+        var last = ending[ending.length - 1];
+        var at = last.line ? last.line.to : last.at;
+        var r0 = RADIUS.ring * u;
+        var ring = el("circle", {
+          cx: at[0], cy: at[1], r: r0, fill: "none", stroke: last.tone,
+          "stroke-width": LINE * u, "data-pulse": "",
+        });
+        ring.appendChild(el("animate", {
+          attributeName: "r", from: r0, to: r0 + PULSE_GROWTH * u,
+          dur: PULSE_MS + "ms", fill: "freeze",
+        }));
+        ring.appendChild(el("animate", {
+          attributeName: "opacity", from: 0.9, to: 0,
+          dur: PULSE_MS + "ms", fill: "freeze",
+        }));
+        layers.pulse.appendChild(ring);
+        window.setTimeout(function () {
+          if (ring.parentNode) ring.parentNode.removeChild(ring);
+        }, PULSE_MS + 50);
       }
       lastCurrent = now;
 

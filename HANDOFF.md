@@ -107,7 +107,8 @@ compares without writing. `scripts/align_segments.py`, offline, times each
 segment in its recording and writes `app/web/segment_timings.json`, which
 `tests/test_segment_timings.py` holds to the segments and to the committed
 MP3s. Each slot also carries `names`, the words the narration first used for
-each player it names, and `flag_from`, and each Shot record its `outcome`.
+each player it names, and `flag_from`; each Shot record carries its
+`outcome`, and each completed pass its `recipient`.
 `app/web/birdseye.js` is the renderer, which draws marks and name flags on an
 SVG surface up to a time and names no sport, and
 `app/web/birdseye-football.js` is the adapter, which draws the pitch, reads
@@ -234,8 +235,12 @@ The design was settled with Shawn on 2026-11-28 and replaced the first
 picture's dark chalkboard.
 
 - Surface: each sport's playing surface drawn as fans know it. Football is a
-  grass pitch with mowing stripes and the standard white markings on
-  StatsBomb's 120 by 80, with a goal frame at each end.
+  deep natural grass pitch with mowing stripes and the standard white
+  markings on StatsBomb's 120 by 80, with a goal frame at each end.
+- Edge to edge: the grass fills the whole view with no dark margin, and the
+  120 by 80 pitch is scaled to fit, centred, with equal x and y scale, never
+  stretched. On a phone on its side that is fit to the height. The adapter
+  refits it when the window resizes.
 - The renderer knows its primitives (actor dot, plain or with an X; object
   path, solid; actor path, dashed; attempt burst; beat ring; flag; pulse) and
   no sport, and `tests/browser/test_birdseye.py` holds that none of pitch,
@@ -243,34 +248,49 @@ picture's dark chalkboard.
   about football is in the adapter.
 - One mark per record a slot's `draw_from` names, from the `start_ms` of the
   segment `draw_from` gives it, so the finished picture is exactly
-  `draw_from`. Pass is an object path, Carry an actor path, Dribble and
-  Dribbled Past a beat ring, Ball Receipt*, Ball Recovery and Pressure an
-  actor dot, and Shot an object path from `location` to `end_location` with
-  the attempt burst at its end. Lines are straight, x and y only.
+  `draw_from`.
+- A circle per record: every record draws its player's circle at its
+  `location`, plain or with an X by side and amber or chalk by listener, and
+  then its own shape. Pass adds an object path, and the recipient's circle at
+  `end_location` for a completed pass; Carry adds an actor path; Dribble and
+  Dribbled Past add a beat ring around the circle; Shot adds an object path
+  that runs into the net, to the attempt burst at `end_location`. Ball
+  Receipt*, Ball Recovery and Pressure are the circle alone. Lines are
+  straight, x and y only.
+- A recipient is copied only for a completed pass. StatsBomb leaves
+  `pass.outcome` out when a pass is complete, and an incomplete pass can
+  still name a recipient in the raw record, so a pass with an outcome draws
+  no recipient circle.
 - One frame: every record of the side that did not score is turned to
   (120 - x, 80 - y). The scoring side is the team of the one Shot whose
   outcome is Goal, and anything else throws.
 - Colour by side: the listener's side amber, everything else chalk white,
   and a neutral listener gets no amber. No team colours, because nothing in
   the repo records them. Line style by kind. Every line and ring has a thin
-  dark outline so it reads on grass. Once the Shot is drawn, its goal frame is
-  drawn in the scoring side's colour, so amber only for a fan of the scoring
-  side.
-- A line that ends on a node aims at its centre and stops at its radius plus
-  4px, so the arrowhead sits outside it. Sizes are screen pixels, turned into
+  dark outline so it reads on grass. The burst is larger than every other
+  mark and glows in the scoring side's colour, and once the Shot is drawn
+  its goal frame takes that colour too: amber only for a fan of the scoring
+  side, chalk white otherwise.
+- A line that ends on a circle or ring aims at its centre and stops at its
+  radius plus 4px, so the arrowhead sits outside it. The Shot's line is the
+  exception and runs into the burst. Sizes are screen pixels, turned into
   the surface's units each time a picture is drawn.
 - Flags: one per player the narration names, showing the words it used, on
   a dark pill with a 1px border tinted by side and a 1px faint stem, at the
-  player's most recently drawn mark, from the segment `flag_from` gives. A
+  player's most recently drawn circle, from the segment `flag_from` gives. A
   flag goes above; on a collision below, then the stem lengthens in 8px steps,
-  until it meets no flag, no node and no edge. No jersey numbers. A player
+  until it meets no drawn line, no circle, ring or burst, no other flag and no
+  edge. No jersey numbers. A player
   the narration never names has no flag.
 - `names` come from `app.play_segments.names`: a free name, "past X" and a
   chain name a player, and the first saying wins. `flag_from` is the first
-  segment starting at or after that saying, or the player's first drawn
-  segment, whichever is later.
-- The current segment, the latest one started, is drawn at full opacity with
-  its players' flags, and everything earlier at 40%. When a segment starts, a
+  segment whose span holds that saying, or where none does the first
+  starting after it, and never earlier than the player's first drawn
+  segment, where a completed pass to the player draws them.
+- The current segment is the latest one started that draws at least one
+  record; a segment that draws none never becomes current, so the finished
+  picture is current at the Shot. It is drawn at full opacity with its
+  players' flags, and everything earlier at 40%. When a segment starts, a
   pulse grows on the node it ends at, and there is none under
   prefers-reduced-motion.
 
@@ -1008,7 +1028,7 @@ timing is not Shawn's: it is taken once, at the end of the lab period.
 applies: open `/health` by hand and wait for the ok before testing a tool,
 recording the demo or handing the URL to a judge.
 
-## Last task: the renderer and the football adapter, then the picture as designed (Tasks 3 and 3b, `birds-eye`)
+## Last task: the renderer and the football adapter, the picture as designed, and making it read (Tasks 3, 3b and 3c, `birds-eye`)
 
 **What Shawn asked for on 2026-11-28.** Task 3: a renderer that knows only
 primitives and names no sport, a football adapter that turns each slot's
@@ -1016,42 +1036,56 @@ records into them in one frame, browser tests from a test page outside
 `app/web/`, and no screen wired yet. Task 3b: the picture as designed, which
 Current state carries under The bird's-eye view: the pitch, flags with the
 narration's names, dimming, the pulse, the shot drawn to the goal frame, and
-review renders committed.
+review renders committed. Task 3c: make the picture read: the current
+segment always one that draws, flags at the words that name the player, a
+circle per record, flags clear of lines, grass edge to edge, and the goal
+burst larger and glowing.
 
 **What changed.** `app/play_segments.py` has `names(text, facts, persona,
 side)`. `scripts/write_play_segments.py` writes `names` and `flag_from` per
-slot and a Shot's `outcome`, and `app/web/play_segments.json` is
-regenerated; `--check` exits 0. Task 3 had written a `label` per record from
-the lineups file; 3b removed it and its tests, because a flag shows the words
-the narration said. `app/web/birdseye.js` and
-`app/web/birdseye-football.js` are new, and so are
+slot, a Shot's `outcome` and a completed pass's `recipient`, and
+`app/web/play_segments.json` is regenerated; `--check` exits 0. Task 3 had
+written a `label` per record from the lineups file; 3b removed it and its
+tests, because a flag shows the words the narration said.
+`app/web/birdseye.js` and `app/web/birdseye-football.js` are new, and so are
 `tests/browser/pages/birdseye.html`, `tests/browser/test_birdseye.py`,
-`scripts/render_birdseye.py` and the seven renders in
+`scripts/render_birdseye.py` and the eight renders in
 `docs/images/birdseye/`.
 
-**Choices the spec left open.**
+**Deviations from Task 3c, agreed with Shawn before they were built.**
+
+1. Item 2's test, Di María's flag at "set up Di María", could not pass
+   under item 2's own rule: his only record is the Shot, drawn one segment
+   later, and "set up Di María" draws only MacAllister's pass 1176. Shawn
+   chose to draw the recipient: each Pass record now carries the raw
+   `pass.recipient.name`, and the adapter draws that player's circle at the
+   pass's `end_location`, so a completed pass to a player draws them. It
+   applies to every pass, not only 1176.
+2. Only for a completed pass. StatsBomb leaves `pass.outcome` out when a pass
+   is complete, so a recipient is copied only where there is no outcome; the
+   raw data has incomplete passes that still name a recipient (114 in 1986,
+   120 in 2022), and those get none. Every pass in the records today is
+   complete. A unit test runs the writer over every incomplete pass with a
+   recipient in the 2022 file, and a browser test holds that a pass without
+   one draws no circle at its end.
+
+**Choices the specs left open.**
 
 1. A flag that finds no free place above or below at any stem length is
-   moved sideways by half its width and the lengths tried again. A flag that
-   found no place at all would carry `data-unplaced`, and the test fails on
-   one; none of the six finished pictures has one at 844 by 390.
-2. The current segment is the latest one started even when it draws no
-   record, so a picture whose last segment draws nothing ("with his left
-   foot") has every mark at 40%. That is the rule as written.
-3. A flag's name text is drawn in the side's colour, like its border.
+   moved sideways and the lengths tried again. A flag that found no place at
+   all would carry `data-unplaced`, and the test fails on one; none does in
+   the six finished pictures or at any segment start at 844 by 390.
+2. A flag's name text is drawn in the side's colour, like its border.
+3. The pitch keeps a margin of 4 units at each end and 3 at each side inside
+   the view, so the goal frames and touchlines are never at the edge.
 
 **The evidence.** At the start of Task 3, on a clean tree: `2177 passed` and
-all five gates at exit 0. At the end of 3b: `2183 passed`, all five gates at
+all five gates at exit 0. At the end of 3c: `2184 passed`, all five gates at
 exit 0, the browser suite passing and the tree clean after it. The figures
 and the CI run are in the report for this commit.
 
 **Found, not fixed.**
 
-- Every finished picture is dimmed throughout, by choice 2 above. If the
-  finished picture should read at full strength, the rule needs a decision.
-- Where a name sits inside a chain span ("on to MacAllister", "set up Di
-  María"), that segment starts before the name, so by the `flag_from` rule
-  the flag comes one segment later than the words.
 - "Under pressure from X" does not name a player for a flag, because only a
   free name, "past X" and a chain do; in the six slots every drawn player is
   named another way, so no flag is missing today.
@@ -1060,6 +1094,8 @@ and the CI run are in the report for this commit.
   overlay is.
 - 1986 `buddy_scored` draws no actor path: none of its segments claims a
   Carry. That is the segments, not the renderer.
+- A player can have two circles side by side where a pass ends and their next
+  record starts a little away from it; each is a record's own location.
 - The renderer sets no font family; the test page sets sans-serif.
 
 ## History

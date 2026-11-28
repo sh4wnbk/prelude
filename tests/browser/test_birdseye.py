@@ -12,15 +12,19 @@ size the review renders in `docs/images/birdseye/` are taken at.
 
 What is held, for every slot of both matches:
 
-* the finished picture, at the last segment's `start_ms`, draws exactly the
-  records in `draw_from`, and nothing is drawn before its segment starts;
-* the frame, the sides, the listener's colour and the goal frame, from the
+* the finished picture draws exactly the records in `draw_from`, nothing is
+  drawn before its segment starts, and the finished picture's current segment
+  is the Shot's, at full opacity with the burst and the goal frame;
+* every record's player has a circle at its location, a completed pass a
+  circle for its recipient and an incomplete one none, every 2022 pass starts
+  at its passer's circle, and the frame, the sides and the colours follow the
   records, with the 1986 shot and Butcher's Dribbled Past as literals;
-* one flag per named player, its text the slot's `names` entry and no digit,
-  no two flags meeting and no flag over a node;
-* the current segment at full opacity and everything earlier at 0.4, and a
-  pulse when a segment starts except under reduced motion;
-* the renderer names no sport, and no "Verified from play data" appears.
+* one flag per named player, its text the slot's `names` with no digit, and
+  no flag meeting a line, a node or another flag, finished or at any segment
+  start; Di María's flag at "set up Di María";
+* the grass covering the viewport at one scale on both axes;
+* a pulse when a segment starts except under reduced motion; no sport word in
+  the renderer and no "Verified from play data" in the view.
 """
 
 import json
@@ -56,43 +60,61 @@ EVERY_SLOT = tuple(
 
 SPORT_WORDS = ("pitch", "ball", "goal", "shot", "player", "football", "soccer")
 LABEL = "Verified from play data"
+DI_MARIA = "Ángel Fabián Di María Hernández"
 
 #: The adapter's two colours, read off the page rather than written here.
 TONES = "() => [Prelude.birdseyeFootball.AMBER, Prelude.birdseyeFootball.CHALK]"
 
 #: What one picture drew, read off the DOM: every element carrying a mark id,
-#: each node's centre and the extent it claims, each flag's pill and text,
-#: and anything in the renderer's layers that is none of those.
+#: each node with its centre and the box it draws in, each line with its
+#: drawn segment, half its outlined width and its arrowhead's box, each flag
+#: with its pill's box, and anything in the renderer's layers that is none of
+#: those.
 DRAWN = """(ms) => {
   const answer = window.__view.picture(ms);
   const layer = (name) => document.querySelector('[data-layer="' + name + '"]');
-  const marks = new Set(), other = [], nodes = [], flags = [], opacity = {};
+  const boxOf = (el) => { const b = el.getBBox();
+    return {x: b.x, y: b.y, w: b.width, h: b.height}; };
+  const marks = new Set(), other = [], nodes = [], lines = [], flags = [];
+  const opacity = {};
   for (const name of ['paths', 'nodes']) {
     for (const child of layer(name).children) {
       if (!child.hasAttribute('data-mark')) { other.push(child.outerHTML); continue; }
       const id = child.getAttribute('data-mark');
       marks.add(id);
-      opacity[id] = Number(child.getAttribute('opacity'));
+      (opacity[id] = opacity[id] || []).push(Number(child.getAttribute('opacity')));
       if (child.hasAttribute('data-node')) {
-        const box = child.getBBox();
         nodes.push({id, kind: child.getAttribute('data-node'),
+                    actor: child.getAttribute('data-actor'),
+                    crossed: child.getAttribute('data-crossed'),
+                    tone: child.getAttribute('data-tone'),
+                    opacity: Number(child.getAttribute('opacity')),
                     cx: Number(child.getAttribute('data-cx')),
                     cy: Number(child.getAttribute('data-cy')),
-                    box: {x: box.x, y: box.y, w: box.width, h: box.height}});
+                    r: Number(child.getAttribute('data-r')),
+                    box: boxOf(child)});
+      } else {
+        const under = child.querySelector('[data-under]');
+        lines.push({id, kind: child.getAttribute('data-line'),
+                    opacity: Number(child.getAttribute('opacity')),
+                    tip: child.getAttribute('data-tip').split(' ').map(Number),
+                    segment: ['x1', 'y1', 'x2', 'y2'].map(
+                      (k) => Number(under.getAttribute(k))),
+                    half: Number(under.getAttribute('stroke-width')) / 2,
+                    head: boxOf(child.querySelector('[data-head]'))});
       }
     }
   }
   for (const child of layer('flags').children) {
     if (!child.hasAttribute('data-flag')) { other.push(child.outerHTML); continue; }
-    const pill = child.querySelector('[data-pill]').getBBox();
     flags.push({actor: child.getAttribute('data-flag'),
                 text: child.querySelector('text').textContent,
                 opacity: Number(child.getAttribute('opacity')),
                 unplaced: child.hasAttribute('data-unplaced'),
-                box: {x: pill.x, y: pill.y, w: pill.width, h: pill.height}});
+                box: boxOf(child.querySelector('[data-pill]'))});
   }
   return {current: answer.current, drawn: answer.drawn, marks: [...marks],
-          other, nodes, flags, opacity,
+          other, nodes, lines, flags, opacity,
           pulses: document.querySelectorAll('[data-pulse]').length};
 }"""
 
@@ -100,7 +122,8 @@ FRAMES = """() => Object.fromEntries(
   [...document.querySelectorAll('[data-goal-frame]')].map((frame) => [
     frame.getAttribute('data-goal-frame'),
     {stroke: frame.getAttribute('stroke'),
-     lit: frame.hasAttribute('data-highlighted')}]))"""
+     lit: frame.hasAttribute('data-highlighted'),
+     opacity: getComputedStyle(frame).opacity}]))"""
 
 
 def listener_for(match_id, slot):
@@ -111,9 +134,65 @@ def starts(match_id, slot):
     return [one["start_ms"] for one in TIMINGS["matches"][match_id][slot]["segments"]]
 
 
+def the_goal(match_id):
+    records = SEGMENTS["matches"][match_id]["records"]
+    found = [i for i, r in records.items()
+             if r["type"] == "Shot" and r["outcome"] == "Goal"]
+    assert len(found) == 1
+    return found[0]
+
+
 def meets(a, b):
     return (a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"]
             and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"])
+
+
+def crosses(segment, box):
+    """Whether a segment touches a box: the Liang-Barsky clip."""
+    x1, y1, x2, y2 = segment
+    dx, dy = x2 - x1, y2 - y1
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x1 - box["x"]), (dx, box["x"] + box["w"] - x1),
+                 (-dy, y1 - box["y"]), (dy, box["y"] + box["h"] - y1)):
+        if p == 0:
+            if q < 0:
+                return False
+        else:
+            t = q / p
+            if p < 0:
+                if t > t1:
+                    return False
+                t0 = max(t0, t)
+            else:
+                if t < t0:
+                    return False
+                t1 = min(t1, t)
+    return True
+
+
+def grown(box, by):
+    return {"x": box["x"] - by, "y": box["y"] - by,
+            "w": box["w"] + 2 * by, "h": box["h"] + 2 * by}
+
+
+def clashes(drawn):
+    """Every flag that meets another flag, a node or a line, by name."""
+    found = []
+    flags = drawn["flags"]
+    for n, one in enumerate(flags):
+        if one["unplaced"]:
+            found.append((one["actor"], "unplaced"))
+        for other in flags[n + 1:]:
+            if meets(one["box"], other["box"]):
+                found.append((one["actor"], other["actor"]))
+        for node in drawn["nodes"]:
+            if meets(one["box"], node["box"]):
+                found.append((one["actor"], node["kind"], node["id"]))
+        for line in drawn["lines"]:
+            if (crosses(line["segment"], grown(one["box"], line["half"]))
+                    or meets(one["box"], line["head"])):
+                found.append((one["actor"], "line", line["id"]))
+    return found
 
 
 @pytest.fixture(scope="module")
@@ -176,14 +255,38 @@ def test_neither_script_carries_the_label():
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
 def test_the_finished_picture_is_exactly_draw_from(mount, match_id, slot):
     page = mount(match_id, slot)
-    times = starts(match_id, slot)
-    drawn = page.evaluate(DRAWN, times[-1])
+    drawn = page.evaluate(DRAWN, starts(match_id, slot)[-1])
     expected = set(SEGMENTS["matches"][match_id]["slots"][slot]["draw_from"])
     assert set(drawn["marks"]) == expected
     assert sorted(drawn["drawn"]) == sorted(expected)
     assert drawn["other"] == []
-    assert drawn["current"] == len(times) - 1
     assert page.errors == []
+
+
+@pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
+def test_the_finished_picture_is_current_at_the_shot(mount, match_id, slot):
+    draw_from = SEGMENTS["matches"][match_id]["slots"][slot]["draw_from"]
+    goal = the_goal(match_id)
+    page = mount(match_id, slot)
+    drawn = page.evaluate(DRAWN, starts(match_id, slot)[-1])
+    assert drawn["current"] == draw_from[goal]
+    assert drawn["opacity"][goal] and set(drawn["opacity"][goal]) == {1}
+    bursts = [n for n in drawn["nodes"] if n["kind"] == "burst"]
+    assert [(n["id"], n["opacity"]) for n in bursts] == [(goal, 1)]
+    frames = page.evaluate(FRAMES)
+    assert frames["right"]["lit"] and frames["right"]["opacity"] == "1"
+
+
+def test_a_segment_that_draws_nothing_never_becomes_current(mount):
+    slot_doc = SEGMENTS["matches"]["3869685"]["slots"]["storyteller_neutral"]
+    used = set(slot_doc["draw_from"].values())
+    empty = [n for n in range(len(slot_doc["segments"])) if n not in used]
+    assert empty
+    page = mount("3869685", "storyteller_neutral")
+    times = starts("3869685", "storyteller_neutral")
+    for n in empty:
+        current = page.evaluate(DRAWN, times[n])["current"]
+        assert current == max(m for m in used if m <= n), n
 
 
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
@@ -201,20 +304,41 @@ def test_nothing_is_drawn_before_its_segment_starts(mount, match_id, slot):
         }, number
 
 
-def test_the_1986_shot_runs_to_the_goal_line_with_the_burst_at_its_end(mount):
-    records = SEGMENTS["matches"]["3750191"]["records"]
-    shots = [i for i, r in records.items() if r["type"] == "Shot"]
-    assert len(shots) == 1
+def test_the_1986_shot_runs_into_the_net_to_a_larger_burst(mount):
+    goal = the_goal("3750191")
     page = mount("3750191", "storyteller_neutral")
     mark = page.evaluate(
-        "(id) => window.__view.marks.find((one) => one.id === id)", shots[0]
+        "(id) => window.__view.marks.find((one) => one.id === id)", goal
     )
-    assert (mark["kind"], mark["endBurst"]) == ("object", True)
     assert mark["at"] == [113.4, 49.5]
-    assert mark["to"] == [120.0, 41.7]
+    assert mark["line"] == {"to": [120.0, 41.7], "dashed": False, "burst": True}
     drawn = page.evaluate(DRAWN, starts("3750191", "storyteller_neutral")[-1])
-    bursts = [n for n in drawn["nodes"] if n["id"] == shots[0]]
-    assert [(n["kind"], n["cx"], n["cy"]) for n in bursts] == [("burst", 120.0, 41.7)]
+    bursts = [n for n in drawn["nodes"] if n["kind"] == "burst"]
+    assert [(n["id"], n["cx"], n["cy"]) for n in bursts] == [(goal, 120.0, 41.7)]
+    others = [n["r"] for n in drawn["nodes"] if n["kind"] != "burst"]
+    assert bursts[0]["r"] > max(others)
+    line = [one for one in drawn["lines"] if one["id"] == goal]
+    assert len(line) == 1 and line[0]["tip"] == [120.0, 41.7]
+
+
+@pytest.mark.parametrize("listener,expected", [
+    ("Argentina", "amber"), ("England", "chalk"), (None, "chalk"),
+])
+def test_the_burst_and_the_goal_frame_take_the_scoring_sides_colour(
+    mount, listener, expected,
+):
+    page = mount("3750191", "storyteller_neutral", listener=listener)
+    amber, chalk = page.evaluate(TONES)
+    tone = amber if expected == "amber" else chalk
+    times = starts("3750191", "storyteller_neutral")
+    page.evaluate(DRAWN, times[0])
+    before = page.evaluate(FRAMES)
+    assert not before["left"]["lit"] and not before["right"]["lit"]
+    drawn = page.evaluate(DRAWN, times[-1])
+    assert [n["tone"] for n in drawn["nodes"] if n["kind"] == "burst"] == [tone]
+    frames = page.evaluate(FRAMES)
+    assert (frames["right"]["stroke"], frames["right"]["lit"]) == (tone, True)
+    assert frames["left"]["lit"] is False
 
 
 def test_butchers_dribbled_past_is_turned_into_the_one_frame(mount):
@@ -226,86 +350,159 @@ def test_butchers_dribbled_past_is_turned_into_the_one_frame(mount):
     assert record["location"] == [33.0, 11.5]
     page = mount("3750191", "storyteller_neutral")
     drawn = page.evaluate(DRAWN, starts("3750191", "storyteller_neutral")[-1])
-    ring = [n for n in drawn["nodes"] if n["id"] == event_id]
-    assert [(n["kind"], n["cx"], n["cy"]) for n in ring] == [("ring", 87.0, 68.5)]
+    mine = sorted(
+        ((n["kind"], n["cx"], n["cy"], n["actor"] or "", n["crossed"] or "")
+         for n in drawn["nodes"] if n["id"] == event_id)
+    )
+    assert mine == [
+        ("dot", 87.0, 68.5, "Terry Butcher", "true"),
+        ("ring", 87.0, 68.5, "", ""),
+    ]
 
 
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
 def test_every_mark_is_its_record_in_the_one_frame(mount, match_id, slot):
     match = SEGMENTS["matches"][match_id]
-    goals = [r for r in match["records"].values()
-             if r["type"] == "Shot" and r["outcome"] == "Goal"]
-    assert len(goals) == 1
-    scorer = goals[0]["team"]
-    kinds = {
-        "Pass": "object", "Carry": "actor", "Dribble": "ring",
-        "Dribbled Past": "ring", "Shot": "object", "Ball Receipt*": "dot",
-        "Ball Recovery": "dot", "Pressure": "dot",
-    }
+    scorer = match["records"][the_goal(match_id)]["team"]
     page = mount(match_id, slot)
     amber, chalk = page.evaluate(TONES)
     listener = listener_for(match_id, slot)
     draw_from = match["slots"][slot]["draw_from"]
-    for mark in page.evaluate("() => window.__view.marks"):
+    marks = page.evaluate("() => window.__view.marks")
+    assert {mark["id"] for mark in marks} == set(draw_from)
+    for mark in marks:
         record = match["records"][mark["id"]]
         turned = record["team"] != scorer
 
         def framed(point):
-            if point is None:
-                return None
             x, y = point[0], point[1]
             return [120 - x, 80 - y] if turned else [x, y]
 
-        assert mark["kind"] == kinds[record["type"]]
+        tone = amber if record["team"] == listener else chalk
         assert mark["at"] == framed(record["location"])
-        if mark["kind"] in ("object", "actor"):
-            assert mark["to"] == framed(record["end_location"])
-        else:
-            assert mark["to"] is None
-        assert mark["crossed"] is turned
-        assert mark["tone"] == (amber if record["team"] == listener else chalk)
+        assert (mark["actor"], mark["crossed"], mark["tone"]) == (
+            record["player"], turned, tone,
+        )
         assert mark["step"] == draw_from[mark["id"]]
+        assert mark["ring"] is (record["type"] in ("Dribble", "Dribbled Past"))
+        if record["type"] in ("Pass", "Carry", "Shot"):
+            assert mark["line"] == {
+                "to": framed(record["end_location"]),
+                "dashed": record["type"] == "Carry",
+                "burst": record["type"] == "Shot",
+            }
+        else:
+            assert mark["line"] is None
+        if record.get("recipient"):
+            assert mark["end"] == {
+                "actor": record["recipient"], "tone": tone, "crossed": turned,
+            }
+        else:
+            assert mark["end"] is None
+
+
+@pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
+def test_every_record_draws_its_players_circle(mount, match_id, slot):
+    match = SEGMENTS["matches"][match_id]
+    slot_doc = match["slots"][slot]
+    page = mount(match_id, slot)
+    drawn = page.evaluate(DRAWN, starts(match_id, slot)[-1])
+    circles = [n for n in drawn["nodes"] if n["kind"] == "dot"]
+    for event_id in slot_doc["draw_from"]:
+        record = match["records"][event_id]
+        mine = [n for n in circles if n["id"] == event_id]
+        own = [n for n in mine if n["actor"] == record["player"]]
+        assert len(own) >= 1, event_id
+        assert len(mine) == (2 if record.get("recipient") else 1), event_id
+    assert set(slot_doc["names"]) <= {n["actor"] for n in circles}
+
+
+def test_every_2022_pass_starts_at_its_passers_circle(mount):
+    match = SEGMENTS["matches"]["3869685"]
+    records = match["records"]
+    for slot in match["slots"]:
+        page = mount("3869685", slot)
+        drawn = page.evaluate(DRAWN, starts("3869685", slot)[-1])
+        passes = [i for i in match["slots"][slot]["draw_from"]
+                  if records[i]["type"] == "Pass"]
+        assert passes
+        for event_id in passes:
+            line = [one for one in drawn["lines"] if one["id"] == event_id][0]
+            circle = [n for n in drawn["nodes"] if n["id"] == event_id
+                      and n["kind"] == "dot"
+                      and n["actor"] == records[event_id]["player"]]
+            assert len(circle) == 1, event_id
+            assert line["segment"][:2] == [circle[0]["cx"], circle[0]["cy"]]
+
+
+def test_an_incomplete_pass_draws_no_recipient_circle(mount):
+    """The writer gives only a completed pass a `recipient`; a pass without
+    one, which is how an incomplete pass is written, draws its passer's
+    circle and its line and no circle at the line's end."""
+    records = SEGMENTS["matches"]["3869685"]["records"]
+    passes = [i for i, r in records.items() if r["type"] == "Pass"]
+    page = mount("3869685", "storyteller_neutral")
+    counts = page.evaluate("""(passes) => {
+      const data = JSON.parse(JSON.stringify(window.__data));
+      const records = data.segments.matches['3869685'].records;
+      const before = {};
+      for (const id of passes) before[id] = !!records[id].recipient;
+      for (const id of passes) delete records[id].recipient;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.style.width = '844px'; svg.style.height = '390px';
+      document.body.appendChild(svg);
+      const view = Prelude.birdseyeFootball.mount(
+        svg, data, '3869685', 'storyteller_neutral', null);
+      view.picture(1e9);
+      const out = {};
+      for (const id of passes) {
+        out[id] = {before: before[id],
+                   end: view.marks.find((m) => m.id === id).end,
+                   circles: svg.querySelectorAll(
+                     '[data-node="dot"][data-mark="' + id + '"]').length};
+      }
+      return out;
+    }""", passes)
+    for event_id, seen in counts.items():
+        assert seen == {"before": True, "end": None, "circles": 1}, event_id
 
 
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
 def test_a_line_ending_on_a_node_stops_outside_it(mount, match_id, slot):
     page = mount(match_id, slot)
-    page.evaluate(DRAWN, starts(match_id, slot)[-1])
-    gaps = page.evaluate("""() => {
-      const rect = document.getElementById('surface').getBoundingClientRect();
-      const view = document.getElementById('surface').viewBox.baseVal;
-      const u = Math.max(view.width / rect.width, view.height / rect.height);
-      const nodes = [...document.querySelectorAll('[data-node]')].map((n) => ({
-        x: Number(n.getAttribute('data-cx')), y: Number(n.getAttribute('data-cy')),
-        r: Number(n.getAttribute('data-r'))}));
-      const out = [];
-      for (const path of document.querySelectorAll('[data-layer="paths"] [data-mark]')) {
-        const mark = window.__view.marks.find((m) => m.id === path.getAttribute('data-mark'));
-        const [tx, ty] = path.getAttribute('data-tip').split(' ').map(Number);
-        const near = nodes.filter(
-          (n) => Math.hypot(n.x - mark.to[0], n.y - mark.to[1]) < 0.6);
-        if (!near.length) continue;
-        const n = near.reduce((a, b) => (b.r > a.r ? b : a));
-        out.push([Math.hypot(n.x - tx, n.y - ty), n.r + 4 * u]);
-      }
-      return out;
+    drawn = page.evaluate(DRAWN, starts(match_id, slot)[-1])
+    u = page.evaluate("""() => {
+      const svg = document.getElementById('surface');
+      const rect = svg.getBoundingClientRect(), view = svg.viewBox.baseVal;
+      return Math.max(view.width / rect.width, view.height / rect.height);
     }""")
-    assert gaps
-    for distance, wanted in gaps:
-        assert distance == pytest.approx(wanted, abs=1e-6)
+    marks = {m["id"]: m for m in page.evaluate("() => window.__view.marks")}
+    checked = 0
+    for line in drawn["lines"]:
+        to = marks[line["id"]]["line"]["to"]
+        if marks[line["id"]]["line"]["burst"]:
+            continue
+        near = [n for n in drawn["nodes"] if n["kind"] != "burst"
+                and ((n["cx"] - to[0]) ** 2 + (n["cy"] - to[1]) ** 2) ** 0.5 < 0.6]
+        if not near:
+            continue
+        node = max(near, key=lambda n: n["r"])
+        tip = line["tip"]
+        gap = ((node["cx"] - tip[0]) ** 2 + (node["cy"] - tip[1]) ** 2) ** 0.5
+        assert gap == pytest.approx(node["r"] + 4 * u, abs=1e-6)
+        checked += 1
+    assert checked
 
 
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
-def test_the_finished_flags_meet_nothing(mount, match_id, slot):
+def test_no_flag_meets_a_line_a_node_or_a_flag(mount, match_id, slot):
     page = mount(match_id, slot)
-    drawn = page.evaluate(DRAWN, starts(match_id, slot)[-1])
-    flags = drawn["flags"]
-    assert flags and not any(flag["unplaced"] for flag in flags)
-    for n, one in enumerate(flags):
-        for other in flags[n + 1:]:
-            assert not meets(one["box"], other["box"]), (one["actor"], other["actor"])
-        for node in drawn["nodes"]:
-            assert not meets(one["box"], node["box"]), (one["actor"], node["id"])
+    times = starts(match_id, slot)
+    for ms in times:
+        drawn = page.evaluate(DRAWN, ms)
+        assert clashes(drawn) == [], ms
+    finished = page.evaluate(DRAWN, times[-1])
+    assert finished["flags"] and clashes(finished) == []
 
 
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
@@ -329,15 +526,32 @@ def test_a_player_the_narration_never_names_has_no_flag(mount):
 
 
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
-def test_a_flag_is_shown_from_its_flag_from(mount, match_id, slot):
+def test_a_flag_is_shown_once_its_flag_from_is_current(mount, match_id, slot):
     slot_doc = SEGMENTS["matches"][match_id]["slots"][slot]
-    times = starts(match_id, slot)
     page = mount(match_id, slot)
-    for number, start in enumerate(times):
+    for start in starts(match_id, slot):
         drawn = page.evaluate(DRAWN, start)
         assert {flag["actor"] for flag in drawn["flags"]} == {
-            player for player, at in slot_doc["flag_from"].items() if at <= number
-        }, number
+            player for player, at in slot_doc["flag_from"].items()
+            if at <= drawn["current"]
+        }, start
+
+
+@pytest.mark.parametrize("slot", sorted(SEGMENTS["matches"]["3869685"]["slots"]))
+def test_di_marias_flag_appears_at_set_up_di_maria(mount, slot):
+    slot_doc = SEGMENTS["matches"]["3869685"]["slots"][slot]
+    at = [n for n, s in enumerate(slot_doc["segments"])
+          if s["said"] == "set up Di María"]
+    assert len(at) == 1
+    times = starts("3869685", slot)
+    page = mount("3869685", slot)
+    before = page.evaluate(DRAWN, times[at[0]] - 1)
+    assert DI_MARIA not in {flag["actor"] for flag in before["flags"]}
+    drawn = page.evaluate(DRAWN, times[at[0]])
+    assert drawn["current"] == at[0]
+    flags = {flag["actor"]: flag for flag in drawn["flags"]}
+    assert flags[DI_MARIA]["text"] == "Di María"
+    assert flags[DI_MARIA]["opacity"] == 1
 
 
 def test_mid_play_earlier_marks_are_dimmed(mount):
@@ -349,29 +563,37 @@ def test_mid_play_earlier_marks_are_dimmed(mount):
     assert drawn["current"] == 4
     steps = slot_doc["draw_from"]
     assert {steps[i] for i in drawn["marks"]} >= {0, 4}
-    for event_id, value in drawn["opacity"].items():
-        assert value == (1 if steps[event_id] == 4 else 0.4), event_id
+    for event_id, values in drawn["opacity"].items():
+        assert set(values) == {1 if steps[event_id] == 4 else 0.4}, event_id
     flags = {flag["actor"]: flag["opacity"] for flag in drawn["flags"]}
     assert flags["Terry Butcher"] == 1
     assert flags["José Luis Cuciuffo"] == 0.4
 
 
-@pytest.mark.parametrize("listener,expected", [
-    ("Argentina", "amber"), ("England", "chalk"), (None, "chalk"),
-])
-def test_the_goal_frame_takes_the_scoring_sides_colour(mount, listener, expected):
-    page = mount("3750191", "storyteller_neutral", listener=listener)
-    amber, chalk = page.evaluate(TONES)
-    times = starts("3750191", "storyteller_neutral")
-    page.evaluate(DRAWN, times[0])
-    before = page.evaluate(FRAMES)
-    assert not before["left"]["lit"] and not before["right"]["lit"]
-    page.evaluate(DRAWN, times[-1])
-    frames = page.evaluate(FRAMES)
-    assert frames["right"] == {
-        "stroke": amber if expected == "amber" else chalk, "lit": True,
-    }
-    assert frames["left"]["lit"] is False
+def test_the_grass_covers_the_viewport_at_one_scale(mount):
+    page = mount("3750191", "storyteller_neutral")
+    page.evaluate(DRAWN, starts("3750191", "storyteller_neutral")[-1])
+    seen = page.evaluate("""() => {
+      const svg = document.getElementById('surface');
+      const grass = svg.querySelector('[data-grass]').getBoundingClientRect();
+      const m = svg.getScreenCTM();
+      const pitch = svg.querySelector('[data-layer="surface"] g:not([data-grass]) rect')
+        .getBoundingClientRect();
+      return {grass: [grass.left, grass.top, grass.right, grass.bottom],
+              scale: [m.a, m.d, m.b, m.c],
+              pitch: [pitch.left, pitch.top, pitch.right, pitch.bottom],
+              inner: [innerWidth, innerHeight]};
+    }""")
+    assert seen["inner"] == [844, 390]
+    left, top, right, bottom = seen["grass"]
+    # Half a pixel for the float error of a scaled box; a margin is far more.
+    assert left <= 0.5 and top <= 0.5 and right >= 843.5 and bottom >= 389.5
+    a, d, b, c = seen["scale"]
+    assert a == pytest.approx(d) and b == 0 and c == 0
+    p_left, p_top, p_right, p_bottom = seen["pitch"]
+    assert (p_right - p_left) / (p_bottom - p_top) == pytest.approx(120 / 80, rel=1e-2)
+    assert (p_left + p_right) / 2 == pytest.approx(422, abs=1)
+    assert p_top > 0 and p_bottom < 390
 
 
 def test_a_pulse_marks_a_segment_starting(mount):

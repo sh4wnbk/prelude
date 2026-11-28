@@ -3,37 +3,41 @@
  * It reads `play_segments.json` (each match's records, and each slot's
  * segments, `draw_from`, `names` and `flag_from`) and `segment_timings.json`
  * (when each segment starts in that slot's recording), and turns every
- * record a slot draws into one mark for `Prelude.birdseye`:
+ * record a slot draws into one mark for `Prelude.birdseye`. Every record
+ * draws its player's circle at its `location`, and then:
  *
- *   Pass                                       object path
- *   Carry                                      actor path
- *   Dribble, Dribbled Past                     beat ring
- *   Shot                                       object path ending in an
- *                                              attempt burst
- *   Ball Receipt*, Ball Recovery, Pressure     actor dot
+ *   Pass                  an object path to `end_location`, and the
+ *                         recipient's circle there when the record names a
+ *                         `recipient`, which only a completed pass does
+ *   Carry                 an actor path to `end_location`
+ *   Dribble, Dribbled Past  a beat ring around the circle
+ *   Shot                  an object path into the net, ending in the attempt
+ *                         burst at `end_location`
+ *   Ball Receipt*, Ball Recovery, Pressure  the circle alone
  *
- * A path runs straight from `location` to `end_location`, x and y only. A
- * mark's step is the segment `draw_from` names for its record, and the steps
- * start at the segments' `start_ms`.
+ * Lines are straight, x and y only. A mark's step is the segment `draw_from`
+ * names for its record, and the steps start at the segments' `start_ms`.
  *
  * **The surface.** A grass pitch with mowing stripes and the standard white
- * markings, laid out on StatsBomb's 120 by 80, with a goal frame at each end.
+ * markings on StatsBomb's 120 by 80, with a goal frame at each end. The grass
+ * fills the whole SVG edge to edge; the pitch is scaled to fit, centred, with
+ * the same scale on both axes, and is refitted when the window resizes.
  *
  * **One frame.** StatsBomb records each team attacking left to right, so
  * every record of the side that did not score is turned to
  * (120 - x, 80 - y). The scoring side is the team of the one Shot whose
  * outcome is Goal; anything other than exactly one such Shot throws.
  *
- * **Sides.** The scoring side's actors are plain and the other side's carry
+ * **Sides.** The scoring side's circles are plain and the other side's carry
  * an X. The listener's side is amber and everything else is chalk white; a
- * neutral listener, `null`, gets no amber. Once the Shot is drawn, the goal
- * frame it ends at is drawn in the scoring side's colour, so it is amber only
- * when the listener is on the scoring side. Nothing in the repo records a
- * team's colours, so none are used.
+ * neutral listener, `null`, gets no amber. The burst glows in the scoring
+ * side's colour, and once the Shot is drawn its goal frame is drawn in that
+ * colour too, so both are amber only when the listener is on the scoring
+ * side. Nothing in the repo records a team's colours, so none are used.
  *
  * **Names.** One flag per player in the slot's `names`, showing the words the
- * narration used for that player, from the segment `flag_from` gives. A player the
- * narration never names has no flag. No numbers.
+ * narration used for that player, from the segment `flag_from` gives. A
+ * player the narration never names has no flag. No numbers.
  *
  * Not wired into any screen yet.
  */
@@ -43,10 +47,11 @@
   var NS = "http://www.w3.org/2000/svg";
   var WIDTH = 120;
   var HEIGHT = 80;
-  var MARGIN = 4;
-  var GRASS = "#2f6f35";
-  var STRIPES = ["#3a8740", "#347c3a"];
-  var LINES = "#f1f3ec";
+  var MARGIN_X = 4;
+  var MARGIN_Y = 3;
+  var STRIPE = 10;
+  var STRIPES = ["#1e5b29", "#1a5124"];
+  var LINES = "#eef1ea";
   var CHALK = "#ece8dc";
   var AMBER = "#f2b33d";
 
@@ -56,9 +61,9 @@
     "Dribble": "ring",
     "Dribbled Past": "ring",
     "Shot": "object",
-    "Ball Receipt*": "dot",
-    "Ball Recovery": "dot",
-    "Pressure": "dot",
+    "Ball Receipt*": "circle",
+    "Ball Recovery": "circle",
+    "Pressure": "circle",
   };
 
   function load(base) {
@@ -124,26 +129,33 @@
       var kind = KIND[record.type];
       if (!kind) throw new Error("no mark for a " + record.type + " record");
       var turned = record.team !== scorer;
-      var at = frame(record.location, turned);
-      var to = frame(record.end_location, turned);
+      var tone = toneFor(record.team, listenerTeam);
+      var line = null;
+      var end = null;
       if (kind === "object" || kind === "actor") {
+        var to = frame(record.end_location, turned);
         if (!to) throw new Error(record.type + " " + record.index + " has no end_location");
-        to = [to[0], to[1]];
-      } else {
-        to = null;
+        line = {
+          to: [to[0], to[1]],
+          dashed: kind === "actor",
+          burst: record.type === "Shot",
+        };
+      }
+      if (record.type === "Pass" && record.recipient) {
+        end = { actor: record.recipient, tone: tone, crossed: turned };
+        teamOf[record.recipient] = record.team;
       }
       if (record.player) teamOf[record.player] = record.team;
       return {
         id: id,
-        kind: kind,
-        at: at,
-        to: to,
-        crossed: turned,
-        endBurst: record.type === "Shot",
-        tone: toneFor(record.team, listenerTeam),
         step: cut.draw_from[id],
+        at: frame(record.location, turned),
+        tone: tone,
+        crossed: turned,
         actor: record.player,
-        actorAt: kind === "actor" ? to : at,
+        ring: kind === "ring",
+        line: line,
+        end: end,
       };
     });
     var flags = Object.keys(cut.names).map(function (player) {
@@ -175,20 +187,24 @@
     return node;
   }
 
+  // The view box that shows the whole pitch, centred, at the SVG's own
+  // aspect, so the grass reaches every edge and the scale is equal.
+  function fit(svg) {
+    var rect = svg.getBoundingClientRect();
+    var needW = WIDTH + 2 * MARGIN_X;
+    var needH = HEIGHT + 2 * MARGIN_Y;
+    var aspect = rect.width && rect.height ? rect.width / rect.height : needW / needH;
+    var w = needW, h = needH;
+    if (aspect >= needW / needH) w = needH * aspect;
+    else h = needW / aspect;
+    return { x: WIDTH / 2 - w / 2, y: HEIGHT / 2 - h / 2, w: w, h: h };
+  }
+
   // The pitch, on StatsBomb's 120 by 80, and a goal frame at each end.
   function surface(svg) {
-    svg.setAttribute("viewBox", [-MARGIN, -MARGIN, WIDTH + 2 * MARGIN,
-                                 HEIGHT + 2 * MARGIN].join(" "));
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
     var ground = add(svg, "g", { "data-layer": "surface" });
-    add(ground, "rect", {
-      x: -MARGIN, y: -MARGIN, width: WIDTH + 2 * MARGIN,
-      height: HEIGHT + 2 * MARGIN, fill: GRASS,
-    });
-    for (var n = 0; n < 12; n += 1) {
-      add(ground, "rect", {
-        x: n * 10, y: 0, width: 10, height: HEIGHT, fill: STRIPES[n % 2],
-      });
-    }
+    var grass = add(ground, "g", { "data-grass": "" });
     var ink = { fill: "none", stroke: LINES, "stroke-width": 0.35 };
     var lines = add(ground, "g", ink);
     add(lines, "rect", { x: 0, y: 0, width: WIDTH, height: HEIGHT });
@@ -207,29 +223,44 @@
     [[60, 40], [12, 40], [108, 40]].forEach(function (spot) {
       add(ground, "circle", { cx: spot[0], cy: spot[1], r: 0.45, fill: LINES });
     });
-    var frames = {
-      left: add(ground, "rect", {
-        x: -2.4, y: 36, width: 2.4, height: 8, fill: "#ffffff",
+    var frames = {};
+    [["left", -2.4], ["right", WIDTH]].forEach(function (end) {
+      frames[end[0]] = add(ground, "rect", {
+        x: end[1], y: 36, width: 2.4, height: 8, fill: "#ffffff",
         "fill-opacity": 0.12, stroke: LINES, "stroke-width": 0.35,
-        "data-goal-frame": "left",
-      }),
-      right: add(ground, "rect", {
-        x: WIDTH, y: 36, width: 2.4, height: 8, fill: "#ffffff",
-        "fill-opacity": 0.12, stroke: LINES, "stroke-width": 0.35,
-        "data-goal-frame": "right",
-      }),
-    };
-    return frames;
+        "data-goal-frame": end[0],
+      });
+    });
+
+    function lay() {
+      var box = fit(svg);
+      svg.setAttribute("viewBox", [box.x, box.y, box.w, box.h].join(" "));
+      while (grass.firstChild) grass.removeChild(grass.firstChild);
+      var first = Math.floor(box.x / STRIPE);
+      var last = Math.ceil((box.x + box.w) / STRIPE);
+      for (var n = first; n < last; n += 1) {
+        add(grass, "rect", {
+          x: n * STRIPE, y: box.y, width: STRIPE, height: box.h,
+          fill: STRIPES[((n % 2) + 2) % 2],
+        });
+      }
+    }
+
+    lay();
+    return { frames: frames, lay: lay };
   }
 
   function mount(svg, data, matchId, slot, listenerTeam) {
     var made = plan(data, matchId, slot, listenerTeam || null);
-    var frames = surface(svg);
+    var ground = surface(svg);
+    var frames = ground.frames;
     var view = window.Prelude.birdseye(svg, made);
     var goalMark = made.marks.filter(function (mark) { return mark.id === made.goal; })[0];
-    var target = goalMark && goalMark.to[0] < WIDTH / 2 ? frames.left : frames.right;
+    var target = goalMark && goalMark.line.to[0] < WIDTH / 2 ? frames.left : frames.right;
+    var lastMs = null;
 
     function picture(ms) {
+      lastMs = ms;
       var answer = view.picture(ms);
       var scored = answer.drawn.indexOf(made.goal) >= 0;
       ["left", "right"].forEach(function (end) {
@@ -241,6 +272,11 @@
       });
       return answer;
     }
+
+    window.addEventListener("resize", function () {
+      ground.lay();
+      if (lastMs !== null) picture(lastMs);
+    });
 
     return {
       picture: picture, marks: view.marks, flags: view.flags, steps: view.steps,

@@ -233,7 +233,7 @@
           "flag_from": {
             "José Luis Cuciuffo": 0,
             "Héctor Adolfo Enrique": 1,
-            "Diego Armando Maradona": 2,
+            "Diego Armando Maradona": 1,
             "Peter Beardsley": 2,
             "Terry Butcher": 3,
             "Terry Fenwick": 4,
@@ -362,7 +362,7 @@
           "flag_from": {
             "José Luis Cuciuffo": 0,
             "Héctor Adolfo Enrique": 1,
-            "Diego Armando Maradona": 3,
+            "Diego Armando Maradona": 1,
             "Peter Beardsley": 3,
             "Terry Butcher": 4,
             "Terry Fenwick": 5,
@@ -394,7 +394,8 @@
           "end_location": [
             55.2,
             55.6
-          ]
+          ],
+          "recipient": "Diego Armando Maradona"
         },
         "5cea303c-cea9-4a04-af72-41382c186159": {
           "index": 1954,
@@ -708,10 +709,10 @@
           },
           "flag_from": {
             "Nahuel Molina Lucero": 0,
-            "Alexis Mac Allister": 1,
-            "Lionel Andrés Messi Cuccittini": 2,
-            "Julián Álvarez": 3,
-            "Ángel Fabián Di María Hernández": 6
+            "Alexis Mac Allister": 0,
+            "Lionel Andrés Messi Cuccittini": 1,
+            "Julián Álvarez": 2,
+            "Ángel Fabián Di María Hernández": 5
           }
         },
         "buddy_scored": {
@@ -824,10 +825,10 @@
           },
           "flag_from": {
             "Nahuel Molina Lucero": 0,
-            "Alexis Mac Allister": 1,
-            "Lionel Andrés Messi Cuccittini": 2,
-            "Julián Álvarez": 3,
-            "Ángel Fabián Di María Hernández": 6
+            "Alexis Mac Allister": 0,
+            "Lionel Andrés Messi Cuccittini": 1,
+            "Julián Álvarez": 2,
+            "Ángel Fabián Di María Hernández": 5
           }
         },
         "storyteller_neutral": {
@@ -931,10 +932,10 @@
           },
           "flag_from": {
             "Nahuel Molina Lucero": 0,
-            "Alexis Mac Allister": 1,
-            "Lionel Andrés Messi Cuccittini": 2,
-            "Julián Álvarez": 3,
-            "Ángel Fabián Di María Hernández": 6
+            "Alexis Mac Allister": 0,
+            "Lionel Andrés Messi Cuccittini": 1,
+            "Julián Álvarez": 2,
+            "Ángel Fabián Di María Hernández": 5
           }
         }
       },
@@ -951,7 +952,8 @@
           "end_location": [
             41.6,
             59.2
-          ]
+          ],
+          "recipient": "Alexis Mac Allister"
         },
         "eedd2a31-c982-4dd2-a0b7-1db4c44639ad": {
           "index": 1168,
@@ -965,7 +967,8 @@
           "end_location": [
             53.1,
             61.8
-          ]
+          ],
+          "recipient": "Lionel Andrés Messi Cuccittini"
         },
         "3bfc095a-7e8d-468c-8edd-6739a72a09d3": {
           "index": 1171,
@@ -979,7 +982,8 @@
           "end_location": [
             62.5,
             68.2
-          ]
+          ],
+          "recipient": "Julián Álvarez"
         },
         "5a800227-911a-4490-b828-14ece1f81d76": {
           "index": 1174,
@@ -993,7 +997,8 @@
           "end_location": [
             99.3,
             54.9
-          ]
+          ],
+          "recipient": "Alexis Mac Allister"
         },
         "ed70825d-8a40-470d-8b30-fd315ab5f0a6": {
           "index": 1176,
@@ -1007,7 +1012,8 @@
           "end_location": [
             111.8,
             32.1
-          ]
+          ],
+          "recipient": "Ángel Fabián Di María Hernández"
         },
         "ef86f4d9-7acd-4ed0-a5ec-9129079e8fbe": {
           "index": 1178,

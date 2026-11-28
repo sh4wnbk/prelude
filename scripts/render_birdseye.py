@@ -1,9 +1,10 @@
 r"""Draw the bird's-eye review renders into `docs/images/birdseye/`.
 
-Seven PNGs at 844 by 390, the phone on its side: each slot's finished picture,
-at its last segment's `start_ms`, and 1986 `storyteller_neutral` at the start
-of "Butcher", which shows the current segment at full opacity over the
-earlier ones dimmed. The view is not on a screen yet, so they are taken on
+Eight PNGs at 844 by 390, the phone on its side: each slot's finished
+picture, at its last segment's `start_ms`; 1986 `storyteller_neutral` at the
+start of "Butcher", which shows the current segment at full opacity over the
+earlier ones dimmed; and 2022 `storyteller_neutral` at the start of "set up
+Di María", where Di María's flag first appears. The view is not on a screen yet, so they are taken on
 `tests/browser/pages/birdseye.html`, served from a temporary directory beside
 copies of `app/web/birdseye.js`, `app/web/birdseye-football.js` and the two
 files they read, exactly as `tests/browser/test_birdseye.py` serves it. Each
@@ -52,14 +53,16 @@ def wanted() -> list[tuple[str, str, int, str]]:
         for slot in match["slots"]:
             timed = timings["matches"][match_id][slot]["segments"]
             out.append((match_id, slot, timed[-1]["start_ms"], f"{match_id}_{slot}.png"))
-    timed = timings["matches"]["3750191"]["storyteller_neutral"]["segments"]
-    butcher = [one["start_ms"] for one in timed if one["said"] == "Butcher"]
-    if len(butcher) != 1:
-        raise SystemExit(f"expected one 'Butcher' segment, found {len(butcher)}")
-    out.append((
-        "3750191", "storyteller_neutral", butcher[0],
-        "3750191_storyteller_neutral_at_butcher.png",
-    ))
+    for match_id, said, name in (
+        ("3750191", "Butcher", "3750191_storyteller_neutral_at_butcher.png"),
+        ("3869685", "set up Di María",
+         "3869685_storyteller_neutral_at_set_up_di_maria.png"),
+    ):
+        timed = timings["matches"][match_id]["storyteller_neutral"]["segments"]
+        found = [one["start_ms"] for one in timed if one["said"] == said]
+        if len(found) != 1:
+            raise SystemExit(f"expected one {said!r} segment, found {len(found)}")
+        out.append((match_id, "storyteller_neutral", found[0], name))
     return out
 
 

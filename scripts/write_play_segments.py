@@ -14,6 +14,10 @@ event id a segment names to fields copied unchanged out of
     end_location  event["pass" | "carry" | "shot"]["end_location"], or null
                   where the record is none of the three
     outcome       event["shot"]["outcome"]["name"], on a Shot record only
+    recipient     event["pass"]["recipient"]["name"], on a Pass record only and
+                  only for a completed pass: StatsBomb leaves `pass.outcome`
+                  out when a pass is complete, so a pass with an outcome
+                  carries no recipient even where the raw record names one
 
 Nothing is derived: every value is a field of one raw record.
 
@@ -32,8 +36,10 @@ is still drawn where the play has reached it ("scored").
 "past X" or a chain, to the words it first used for that player, from
 `app.play_segments.names`. A player it never names that way has no entry.
 `flag_from` gives each of those players the segment their name is first shown
-at: the first segment starting at or after the first saying, or the player's
-first drawn segment, whichever is later.
+at: the first segment whose span holds the first saying, or where none does
+the first segment starting after it, and never earlier than the player's
+first drawn segment. A player is drawn by a record that is theirs and by a
+completed pass whose `recipient` they are.
 
 The facts are built the way `freeze_authored` in `scripts/freeze_narrations.py`
 builds them, from its `HEROES`, and each slot is cut in the narrator
@@ -100,6 +106,10 @@ def _record(event: dict) -> dict:
     }
     if record["type"] == "Shot":
         record["outcome"] = event["shot"]["outcome"]["name"]
+    if record["type"] == "Pass":
+        block = event["pass"]
+        if "outcome" not in block and "recipient" in block:
+            record["recipient"] = block["recipient"]["name"]
     return record
 
 
@@ -123,22 +133,29 @@ def flag_from(found: list[dict], said: dict, drawn: dict, records: dict) -> dict
     """Each named player's first flagged segment. See the module docstring."""
     out: dict = {}
     for player, first in said.items():
+        holding = [
+            number
+            for number, segment in enumerate(found)
+            if segment["start_char"] <= first["at"] < segment["end_char"]
+        ]
         after = [
             number
             for number, segment in enumerate(found)
-            if segment["start_char"] >= first["at"]
+            if segment["start_char"] > first["at"]
         ]
-        if not after:
+        if not holding and not after:
             raise SystemExit(
                 f"{player} is first named at {first['at']}, after every segment"
             )
         own = [
             at for event_id, at in drawn.items()
-            if records[event_id]["player"] == player
+            if player in (
+                records[event_id]["player"], records[event_id].get("recipient")
+            )
         ]
         if not own:
-            raise SystemExit(f"{player} is named but none of his records is drawn")
-        out[player] = max(after[0], min(own))
+            raise SystemExit(f"{player} is named but no record of theirs is drawn")
+        out[player] = max((holding or after)[0], min(own))
     return out
 
 
