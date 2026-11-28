@@ -21,6 +21,9 @@ What is held, for every slot of both matches:
 * one flag per named player, its text the slot's `names` with no digit, and
   no flag meeting a line, a node or another flag, finished or at any segment
   start; Di María's flag at "set up Di María";
+* earlier circles and flags at 60% and earlier lines at 40%, the current
+  circles glowing, and a dashed join from each 1986 `buddy_scored` dribble
+  to the next, with none in 2022;
 * the grass covering the viewport at one scale on both axes;
 * a pulse when a segment starts except under reduced motion; no sport word in
   the renderer and no "Verified from play data" in the view.
@@ -102,7 +105,8 @@ READ = """() => {
                     segment: ['x1', 'y1', 'x2', 'y2'].map(
                       (k) => Number(under.getAttribute(k))),
                     half: Number(under.getAttribute('stroke-width')) / 2,
-                    head: boxOf(child.querySelector('[data-head]'))});
+                    head: child.querySelector('[data-head]')
+                      ? boxOf(child.querySelector('[data-head]')) : null});
       }
     }
   }
@@ -195,7 +199,7 @@ def clashes(drawn):
                 found.append((one["actor"], node["kind"], node["id"]))
         for line in drawn["lines"]:
             if (crosses(line["segment"], grown(one["box"], line["half"]))
-                    or meets(one["box"], line["head"])):
+                    or (line["head"] and meets(one["box"], line["head"]))):
                 found.append((one["actor"], "line", line["id"]))
     return found
 
@@ -484,6 +488,8 @@ def test_a_line_ending_on_a_node_stops_outside_it(mount, match_id, slot):
     marks = {m["id"]: m for m in page.evaluate("() => window.__view.marks")}
     checked = 0
     for line in drawn["lines"]:
+        if line["kind"] == "join":
+            continue
         to = marks[line["id"]]["line"]["to"]
         if marks[line["id"]]["line"]["burst"]:
             continue
@@ -498,6 +504,58 @@ def test_a_line_ending_on_a_node_stops_outside_it(mount, match_id, slot):
         checked += 1
     assert checked
 
+
+def test_a_dashed_line_joins_each_1986_buddy_scored_dribble_to_the_next(mount):
+    """Maradona's four dribbles in 1986 `buddy_scored` claim no Carry, so
+    nothing drawn joins one ring to the next; each later ring carries a join
+    from the one before, dashed, from outside the first circle to outside the
+    second."""
+    records = SEGMENTS["matches"]["3750191"]["records"]
+    slot_doc = SEGMENTS["matches"]["3750191"]["slots"]["buddy_scored"]
+    dribbles = sorted(
+        (i for i in slot_doc["draw_from"] if records[i]["type"] == "Dribble"),
+        key=lambda i: records[i]["index"],
+    )
+    assert len(dribbles) == 4
+    page = mount("3750191", "buddy_scored")
+    drawn = page.evaluate(DRAWN, starts("3750191", "buddy_scored")[-1])
+    joins = {line["id"]: line for line in drawn["lines"] if line["kind"] == "join"}
+    rings = {n["id"]: n for n in drawn["nodes"] if n["kind"] == "ring"}
+    dots = {n["id"]: n for n in drawn["nodes"] if n["kind"] == "dot"}
+    for first, second in zip(dribbles, dribbles[1:]):
+        assert second in joins, (first, second)
+        x1, y1, x2, y2 = joins[second]["segment"]
+        a, b = rings[first], dots[second]
+        start = ((x1 - a["cx"]) ** 2 + (y1 - a["cy"]) ** 2) ** 0.5
+        end = ((x2 - b["cx"]) ** 2 + (y2 - b["cy"]) ** 2) ** 0.5
+        assert start >= b["r"] and end >= b["r"], (first, second)
+        # And it runs from the first towards the second.
+        assert (x2 - x1) * (b["cx"] - a["cx"]) + (y2 - y1) * (b["cy"] - a["cy"]) > 0
+        dashed = page.evaluate(
+            "(id) => document.querySelector('[data-line=\"join\"][data-mark=\"' + id + '\"] line')"
+            ".getAttribute('stroke-dasharray')", second)
+        assert dashed
+        assert joins[second]["opacity"] in (0.4, 1)
+
+
+def test_a_join_is_drawn_only_between_one_players_positions(mount):
+    """No join between two players: in 2022 every pass draws its own line,
+    so there is nothing to join."""
+    for slot in SEGMENTS["matches"]["3869685"]["slots"]:
+        page = mount("3869685", slot)
+        drawn = page.evaluate(DRAWN, starts("3869685", slot)[-1])
+        assert [line for line in drawn["lines"] if line["kind"] == "join"] == [], slot
+
+
+def test_the_current_circles_glow(mount):
+    page = mount("3750191", "storyteller_neutral")
+    ms = starts("3750191", "storyteller_neutral")[4]
+    page.evaluate(DRAWN, ms)
+    glows = page.evaluate(
+        "() => Array.from(document.querySelectorAll('[data-node=\"dot\"]'))"
+        ".map((g) => [Number(g.getAttribute('data-step')), !!g.querySelector('[data-glow]')])"
+    )
+    assert glows and all(glow is (step == 4) for step, glow in glows)
 
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
 def test_no_flag_meets_a_line_a_node_or_a_flag(mount, match_id, slot):
@@ -559,7 +617,7 @@ def test_di_marias_flag_appears_at_set_up_di_maria(mount, slot):
     assert flags[DI_MARIA]["opacity"] == 1
 
 
-def test_mid_play_earlier_marks_are_dimmed(mount):
+def test_mid_play_earlier_circles_are_at_60_and_earlier_lines_at_40(mount):
     slot_doc = SEGMENTS["matches"]["3750191"]["slots"]["storyteller_neutral"]
     butcher = [n for n, s in enumerate(slot_doc["segments"]) if s["said"] == "Butcher"]
     assert butcher == [4]
@@ -568,11 +626,14 @@ def test_mid_play_earlier_marks_are_dimmed(mount):
     assert drawn["current"] == 4
     steps = slot_doc["draw_from"]
     assert {steps[i] for i in drawn["marks"]} >= {0, 4}
-    for event_id, values in drawn["opacity"].items():
-        assert set(values) == {1 if steps[event_id] == 4 else 0.4}, event_id
+    for node in drawn["nodes"]:
+        assert node["opacity"] == (1 if steps[node["id"]] == 4 else 0.6), node["id"]
+    for line in drawn["lines"]:
+        assert line["opacity"] == (1 if steps[line["id"]] == 4 else 0.4), line["id"]
+    assert any(steps[line["id"]] < 4 for line in drawn["lines"])
     flags = {flag["actor"]: flag["opacity"] for flag in drawn["flags"]}
     assert flags["Terry Butcher"] == 1
-    assert flags["José Luis Cuciuffo"] == 0.4
+    assert flags["José Luis Cuciuffo"] == 0.6
 
 
 def test_the_grass_covers_the_viewport_at_one_scale(mount):

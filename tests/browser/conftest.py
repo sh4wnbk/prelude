@@ -218,31 +218,51 @@ def plan(web_server):
 
 
 @pytest.fixture(scope="session")
-def playwright_browser():
-    """Headless Chromium, or a skip that says what is missing.
-
-    Playwright is in the dev group, so `uv sync` installs the package; the
-    browser itself is a separate download (`playwright install chromium`) and
-    a machine without it should say so rather than fail as though the app were
-    broken.
-    """
+def playwright_driver():
+    """One Playwright driver for the run, which every browser is launched
+    from: the sync API allows one per thread."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:   # pragma: no cover - only without the dev group
         pytest.skip("playwright is not installed; it is in the dev group")
-
     driver = sync_playwright().start()
+    yield driver
+    driver.stop()
+
+
+def launch(driver, engine):
+    """A headless browser of one engine, or a skip that says what is missing.
+
+    Playwright is in the dev group, so `uv sync` installs the package; the
+    browsers themselves are a separate download (`playwright install chromium
+    webkit`) and a machine without one should say so rather than fail as
+    though the app were broken.
+    """
     try:
-        browser = driver.chromium.launch()
+        return getattr(driver, engine).launch()
     except Exception as error:   # pragma: no cover - only without the browser
-        driver.stop()
         pytest.skip(
-            "chromium is not installed for playwright. Run "
-            "'python -m playwright install chromium'. (%s)" % error
+            "%s is not installed for playwright. Run "
+            "'python -m playwright install %s'. (%s)" % (engine, engine, error)
         )
+
+
+@pytest.fixture(scope="session")
+def playwright_browser(playwright_driver):
+    """Headless Chromium, which every file in this suite drives."""
+    browser = launch(playwright_driver, "chromium")
     yield browser
     browser.close()
-    driver.stop()
+
+
+@pytest.fixture(scope="session")
+def webkit_browser(playwright_driver):
+    """Headless WebKit, Safari's engine, which `test_the_play_view.py` drives
+    as well as Chromium. With `is_mobile` it offers no full screen and no
+    orientation lock, as an iPhone does not."""
+    browser = launch(playwright_driver, "webkit")
+    yield browser
+    browser.close()
 
 
 #: Records the file of every audio element a page builds, in order, so a test

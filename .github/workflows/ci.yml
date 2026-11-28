@@ -10,10 +10,11 @@
 # until `scripts/fetch_statsbomb.py` has run. It downloads about 6 MB from
 # github.com/hudl/open-data.
 #
-# **The browser suite needs a browser.** Playwright is in the dev group, so
-# `uv sync` installs the package; Chromium itself is a separate download, and
-# `--with-deps` is what gets the shared libraries a headless Chromium needs on
-# a bare runner.
+# **The browser suite needs two browsers.** Playwright is in the dev group,
+# so `uv sync` installs the package; Chromium and WebKit are separate
+# downloads, and `--with-deps` is what gets the shared libraries each needs on
+# a bare runner. WebKit is Safari's engine, and `tests/browser/
+# test_the_play_view.py` runs in it as well as in Chromium.
 #
 # **The tree has to be clean at the end.** A suite that rewrites a tracked
 # file is a suite that cannot be trusted to have changed nothing else, and one
@@ -73,10 +74,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          key: playwright-${{ runner.os }}-chromium-webkit-${{ hashFiles('pyproject.toml') }}
 
-      - name: Install Chromium for Playwright
-        run: uv run playwright install --with-deps chromium
+      - name: Install Chromium and WebKit for Playwright
+        run: uv run playwright install --with-deps chromium webkit
 
       - name: Fetch the StatsBomb data
         run: uv run python scripts/fetch_statsbomb.py

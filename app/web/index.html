@@ -220,6 +220,10 @@
       overflow: hidden;
     }
   }
+  /* While the moment card's play view is open, the frame gives up its
+     insets so the picture reaches the screen's edges, and the view keeps its
+     own controls inside them; the script below sends it the numbers. */
+  #frame[data-play-view] { padding: 0; }
 </style>
 </head>
 <body>
@@ -410,6 +414,38 @@
     var screen = document.getElementById('screen');
     screen.src = 'prelude_06_ticket.html?v=__V__&match=' + parts[1] +
                  '&ticket=' + encodeURIComponent(parts[2] + ':' + parts[3] + ':' + parts[4]);
+  })();
+</script>
+<script>
+  /* The play view on the moment card (app/web/play-view.js) says when it
+   * opens and closes. Open, the frame drops its safe-area padding and the
+   * card is sent the insets that padding was, so the view can keep its
+   * buttons and bar inside them; closed, the padding comes back. Only a
+   * message from this origin and from the frame's own window is heard. */
+  (function () {
+    var frame = document.getElementById('frame');
+    var screen = document.getElementById('screen');
+    if (!frame || !screen) return;
+    window.addEventListener('message', function (e) {
+      if (e.origin !== window.location.origin || !e.data ||
+          e.data.type !== 'prelude:play-view' || e.source !== screen.contentWindow) {
+        return;
+      }
+      if (!e.data.open) {
+        frame.removeAttribute('data-play-view');
+        return;
+      }
+      var style = window.getComputedStyle(frame);
+      var insets = {
+        type: 'prelude:safe-area',
+        top: parseFloat(style.paddingTop) || 0,
+        right: parseFloat(style.paddingRight) || 0,
+        bottom: parseFloat(style.paddingBottom) || 0,
+        left: parseFloat(style.paddingLeft) || 0
+      };
+      frame.setAttribute('data-play-view', '');
+      e.source.postMessage(insets, window.location.origin);
+    });
   })();
 </script>
 </body>

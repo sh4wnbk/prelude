@@ -18,10 +18,28 @@
  * Lines are straight, x and y only. A mark's step is the segment `draw_from`
  * names for its record, and the steps start at the segments' `start_ms`.
  *
+ * **The join.** The player on the ball is the actor of a Pass, Carry,
+ * Dribble, Shot, Ball Receipt* or Ball Recovery, and after a completed pass
+ * its recipient. Where two drawn records in a row put the same player on the
+ * ball more than 1 unit apart and nothing drawn joins them, the second
+ * carries a `join` from the first position, which the renderer draws as a
+ * dashed line when the second is drawn. Pressure and Dribbled Past are a
+ * defender's records and are not on the ball.
+ *
  * **The surface.** A grass pitch with mowing stripes and the standard white
- * markings on StatsBomb's 120 by 80, with a goal frame at each end. The grass
- * fills the whole SVG edge to edge; the pitch is scaled to fit, centred, with
- * the same scale on both axes, and is refitted when the window resizes.
+ * markings on StatsBomb's 120 by 80, with a goal frame at each end. The pitch
+ * keeps its true shape, one scale on both axes, and is drawn as large as its
+ * box allows with a verge of grass beyond the lines, 3.5 units behind each
+ * goal line and 2 beyond each touchline; the grass fills the rest of the box
+ * edge to edge. The box is watched with a ResizeObserver: wider than tall,
+ * the pitch runs left to right; taller than wide, it runs top to bottom, the
+ * scoring side attacking upwards. That is the axes swapped in `place`, not a
+ * rotation, so the text stays upright.
+ *
+ * **Zoom.** `zoomTo(k, unit, pixel)` shows the pitch k times larger with the
+ * surface point `unit` under the screen point `pixel`, kept inside the
+ * fitted view; `resetZoom()` goes back to the fit. The marks keep their
+ * screen size.
  *
  * **One frame.** StatsBomb records each team attacking left to right, so
  * every record of the side that did not score is turned to
@@ -48,13 +66,17 @@
   var NS = "http://www.w3.org/2000/svg";
   var WIDTH = 120;
   var HEIGHT = 80;
-  var MARGIN_X = 4;
-  var MARGIN_Y = 3;
+  //: The verge: grass beyond the goal lines and beyond the touchlines.
+  var VERGE_END = 3.5;
+  var VERGE_SIDE = 2;
   var STRIPE = 10;
   var STRIPES = ["#1e5b29", "#1a5124"];
   var LINES = "#eef1ea";
   var CHALK = "#ece8dc";
   var AMBER = "#f2b33d";
+  //: A join is drawn only between positions further apart than this.
+  var JOIN_MIN = 1;
+  var MAX_ZOOM = 4;
 
   var KIND = {
     "Pass": "object",
@@ -65,6 +87,11 @@
     "Ball Receipt*": "circle",
     "Ball Recovery": "circle",
     "Pressure": "circle",
+  };
+
+  var ON_BALL = {
+    "Pass": true, "Carry": true, "Dribble": true, "Shot": true,
+    "Ball Receipt*": true, "Ball Recovery": true,
   };
 
   // `version`, when given, is asked for as `?v=`, the way the screens ask for
@@ -106,6 +133,11 @@
     return listenerTeam && team === listenerTeam ? AMBER : CHALK;
   }
 
+  function apart(a, b) {
+    var dx = a[0] - b[0], dy = a[1] - b[1];
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
   function plan(data, matchId, slot, listenerTeam) {
     var match = data.segments.matches[String(matchId)];
     if (!match || !match.slots[slot]) {
@@ -128,14 +160,18 @@
       return match.records[a].index - match.records[b].index;
     });
     var teamOf = {};
+    // Who was last on the ball, and where.
+    var ball = null;
     var marks = ids.map(function (id) {
       var record = match.records[id];
       var kind = KIND[record.type];
       if (!kind) throw new Error("no mark for a " + record.type + " record");
       var turned = record.team !== scorer;
       var tone = toneFor(record.team, listenerTeam);
+      var at = frame(record.location, turned);
       var line = null;
       var end = null;
+      var join = null;
       if (kind === "object" || kind === "actor") {
         var to = frame(record.end_location, turned);
         if (!to) throw new Error(record.type + " " + record.index + " has no end_location");
@@ -150,16 +186,26 @@
         teamOf[record.recipient] = record.team;
       }
       if (record.player) teamOf[record.player] = record.team;
+      if (ON_BALL[record.type]) {
+        if (ball && ball.actor === record.player && apart(ball.at, at) > JOIN_MIN) {
+          join = [ball.at[0], ball.at[1]];
+        }
+        if (end) ball = { actor: end.actor, at: line.to };
+        else if (line && line.dashed) ball = { actor: record.player, at: line.to };
+        else if (line) ball = null;
+        else ball = { actor: record.player, at: at };
+      }
       return {
         id: id,
         step: cut.draw_from[id],
-        at: frame(record.location, turned),
+        at: at,
         tone: tone,
         crossed: turned,
         actor: record.player,
         ring: kind === "ring",
         line: line,
         end: end,
+        join: join,
       };
     });
     var flags = Object.keys(cut.names).map(function (player) {
@@ -191,106 +237,186 @@
     return node;
   }
 
-  // The view box that shows the whole pitch, centred, at the SVG's own
-  // aspect, so the grass reaches every edge and the scale is equal. The
-  // aspect is the layout size's, which a CSS rotation leaves alone, rather
-  // than the bounding box's, which it swaps.
-  //
-  // `below` is a band of screen pixels along the bottom that a control
-  // covers. The pitch is fitted into the part above it and centred there; the
-  // grass still runs under the band to the edge.
-  function fit(svg, below) {
+  function sizeOf(svg) {
     var width = svg.clientWidth, height = svg.clientHeight;
     if (!width || !height) {
       var rect = svg.getBoundingClientRect();
       width = rect.width;
       height = rect.height;
     }
-    var needW = WIDTH + 2 * MARGIN_X;
-    var needH = HEIGHT + 2 * MARGIN_Y;
-    var band = width && height ? Math.max(0, Math.min(below || 0, height / 2)) : 0;
-    var room = height - band;
-    if (!width || !room) {
-      return { x: WIDTH / 2 - needW / 2, y: HEIGHT / 2 - needH / 2, w: needW, h: needH };
-    }
-    var unit = Math.max(needW / width, needH / room);
-    var w = width * unit;
-    return {
-      x: WIDTH / 2 - w / 2, y: HEIGHT / 2 - room * unit / 2,
-      w: w, h: height * unit,
-    };
+    return { w: width, h: height };
   }
 
-  // The pitch, on StatsBomb's 120 by 80, and a goal frame at each end.
-  function surface(svg, below) {
+  // The surface, which lays the pitch out for its box and keeps a zoom.
+  function surface(svg) {
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
     var ground = add(svg, "g", { "data-layer": "surface" });
     var grass = add(ground, "g", { "data-grass": "" });
-    var ink = { fill: "none", stroke: LINES, "stroke-width": 0.35 };
-    var lines = add(ground, "g", ink);
-    add(lines, "rect", { x: 0, y: 0, width: WIDTH, height: HEIGHT });
-    add(lines, "line", { x1: 60, y1: 0, x2: 60, y2: HEIGHT });
-    add(lines, "circle", { cx: 60, cy: 40, r: 10 });
-    add(lines, "rect", { x: 0, y: 18, width: 18, height: 44 });
-    add(lines, "rect", { x: 102, y: 18, width: 18, height: 44 });
-    add(lines, "rect", { x: 0, y: 30, width: 6, height: 20 });
-    add(lines, "rect", { x: 114, y: 30, width: 6, height: 20 });
-    add(lines, "path", { d: "M18,32 A10,10 0 0 1 18,48" });
-    add(lines, "path", { d: "M102,32 A10,10 0 0 0 102,48" });
-    add(lines, "path", { d: "M1,0 A1,1 0 0 1 0,1" });
-    add(lines, "path", { d: "M119,0 A1,1 0 0 0 120,1" });
-    add(lines, "path", { d: "M0,79 A1,1 0 0 1 1,80" });
-    add(lines, "path", { d: "M120,79 A1,1 0 0 0 119,80" });
-    [[60, 40], [12, 40], [108, 40]].forEach(function (spot) {
-      add(ground, "circle", { cx: spot[0], cy: spot[1], r: 0.45, fill: LINES });
+    var lines = add(ground, "g", {
+      fill: "none", stroke: LINES, "stroke-width": 0.35, "data-markings": "",
     });
+    var spots = add(ground, "g", { fill: LINES });
     var frames = {};
-    [["left", -2.4], ["right", WIDTH]].forEach(function (end) {
-      frames[end[0]] = add(ground, "rect", {
-        x: end[1], y: 36, width: 2.4, height: 8, fill: "#ffffff",
-        "fill-opacity": 0.12, stroke: LINES, "stroke-width": 0.35,
-        "data-goal-frame": end[0],
-      });
-    });
+    var down = false;
+    var base = null;
+    var shown = null;
 
-    function lay() {
-      var box = fit(svg, below());
-      svg.setAttribute("viewBox", [box.x, box.y, box.w, box.h].join(" "));
-      while (grass.firstChild) grass.removeChild(grass.firstChild);
-      var first = Math.floor(box.x / STRIPE);
-      var last = Math.ceil((box.x + box.w) / STRIPE);
-      for (var n = first; n < last; n += 1) {
-        add(grass, "rect", {
-          x: n * STRIPE, y: box.y, width: STRIPE, height: box.h,
-          fill: STRIPES[((n % 2) + 2) % 2],
+    // A pitch point on the surface: as recorded when the box is wider than
+    // tall, and with the axes swapped when it is taller, so the far goal
+    // (x = 120) is at the top.
+    function place(point) {
+      return down ? [point[1], WIDTH - point[0]] : [point[0], point[1]];
+    }
+
+    function clear(node) {
+      while (node.firstChild) node.removeChild(node.firstChild);
+    }
+
+    function rect(parent, x, y, w, h, attrs) {
+      var a = place([x, y]), b = place([x + w, y + h]);
+      var out = {
+        x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]),
+        width: Math.abs(a[0] - b[0]), height: Math.abs(a[1] - b[1]),
+      };
+      for (var key in attrs || {}) out[key] = attrs[key];
+      return add(parent, "rect", out);
+    }
+
+    function arc(parent, from, to, sweep) {
+      var a = place(from), b = place(to);
+      var r = apart(from, to) > 3 ? 10 : 1;
+      return add(parent, "path", {
+        d: "M" + a[0] + "," + a[1] + " A" + r + "," + r + " 0 0 " + sweep + " " +
+           b[0] + "," + b[1],
+      });
+    }
+
+    function markings() {
+      clear(lines);
+      clear(spots);
+      rect(lines, 0, 0, WIDTH, HEIGHT, { "data-pitch": "" });
+      var h1 = place([60, 0]), h2 = place([60, HEIGHT]);
+      add(lines, "line", { x1: h1[0], y1: h1[1], x2: h2[0], y2: h2[1] });
+      var c = place([60, 40]);
+      add(lines, "circle", { cx: c[0], cy: c[1], r: 10 });
+      rect(lines, 0, 18, 18, 44);
+      rect(lines, 102, 18, 18, 44);
+      rect(lines, 0, 30, 6, 20);
+      rect(lines, 114, 30, 6, 20);
+      arc(lines, [18, 32], [18, 48], 1);
+      arc(lines, [102, 32], [102, 48], 0);
+      arc(lines, [1, 0], [0, 1], 1);
+      arc(lines, [119, 0], [120, 1], 0);
+      arc(lines, [0, 79], [1, 80], 1);
+      arc(lines, [120, 79], [119, 80], 0);
+      [[60, 40], [12, 40], [108, 40]].forEach(function (spot) {
+        var p = place(spot);
+        add(spots, "circle", { cx: p[0], cy: p[1], r: 0.45 });
+      });
+      ["left", "right"].forEach(function (end) {
+        if (frames[end] && frames[end].parentNode) {
+          frames[end].parentNode.removeChild(frames[end]);
+        }
+        frames[end] = rect(ground, end === "left" ? -2.4 : WIDTH, 36, 2.4, 8, {
+          fill: "#ffffff", "fill-opacity": 0.12, stroke: LINES,
+          "stroke-width": 0.35, "data-goal-frame": end,
         });
+      });
+    }
+
+    // The view box that shows the whole pitch and its verge, centred, at the
+    // SVG's own aspect, one scale on both axes.
+    function fit(px) {
+      var needW = (down ? HEIGHT + 2 * VERGE_SIDE : WIDTH + 2 * VERGE_END);
+      var needH = (down ? WIDTH + 2 * VERGE_END : HEIGHT + 2 * VERGE_SIDE);
+      var centre = place([WIDTH / 2, HEIGHT / 2]);
+      if (!px.w || !px.h) {
+        return { x: centre[0] - needW / 2, y: centre[1] - needH / 2, w: needW, h: needH };
+      }
+      var unit = Math.max(needW / px.w, needH / px.h);
+      var w = px.w * unit, h = px.h * unit;
+      return { x: centre[0] - w / 2, y: centre[1] - h / 2, w: w, h: h };
+    }
+
+    function stripes(box) {
+      clear(grass);
+      var along = down ? "y" : "x";
+      var start = along === "x" ? box.x : box.y;
+      var span = along === "x" ? box.w : box.h;
+      var first = Math.floor(start / STRIPE);
+      var last = Math.ceil((start + span) / STRIPE);
+      for (var n = first; n < last; n += 1) {
+        var band = along === "x"
+          ? { x: n * STRIPE, y: box.y, width: STRIPE, height: box.h }
+          : { x: box.x, y: n * STRIPE, width: box.w, height: STRIPE };
+        band.fill = STRIPES[((n % 2) + 2) % 2];
+        add(grass, "rect", band);
       }
     }
 
+    function show(box) {
+      shown = box;
+      svg.setAttribute("viewBox", [box.x, box.y, box.w, box.h].join(" "));
+      stripes(box);
+    }
+
+    // Lays the pitch out for the box as it is now, at the fit.
+    function lay() {
+      var px = sizeOf(svg);
+      var wasDown = down;
+      down = px.h > px.w;
+      if (wasDown !== down || !lines.firstChild) markings();
+      svg.setAttribute("data-orientation", down ? "down" : "across");
+      base = fit(px);
+      show(base);
+    }
+
+    function unitAt(pixel) {
+      var px = sizeOf(svg);
+      return [shown.x + pixel[0] * shown.w / px.w, shown.y + pixel[1] * shown.h / px.h];
+    }
+
+    function zoomTo(k, unit, pixel) {
+      var px = sizeOf(svg);
+      var scale = Math.max(1, Math.min(MAX_ZOOM, k));
+      var w = base.w / scale, h = base.h / scale;
+      var x = unit[0] - pixel[0] * w / px.w;
+      var y = unit[1] - pixel[1] * h / px.h;
+      x = Math.min(Math.max(x, base.x), base.x + base.w - w);
+      y = Math.min(Math.max(y, base.y), base.y + base.h - h);
+      show({ x: x, y: y, w: w, h: h });
+      return scale;
+    }
+
+    function zoom() {
+      return base ? base.w / shown.w : 1;
+    }
+
     lay();
-    return { frames: frames, lay: lay };
+    return {
+      frames: frames, lay: lay, place: place, unitAt: unitAt, zoomTo: zoomTo,
+      reset: function () { show(base); }, zoom: zoom,
+      isDown: function () { return down; },
+    };
   }
 
-  // `options`, optional: `below()` answers the band of screen pixels along
-  // the bottom that a control covers, and `keepOut()` the boxes, in screen
-  // pixels from the surface's top left, that a flag must not be placed on.
-  // Both are asked again each time the pitch is laid or a picture drawn.
+  // `options`, optional: `keepOut()` answers the boxes, in screen pixels
+  // from the surface's top left, that a flag must not be placed on; it is
+  // asked again each time a picture is drawn.
   function mount(svg, data, matchId, slot, listenerTeam, options) {
     var made = plan(data, matchId, slot, listenerTeam || null);
-    var below = (options && options.below) || function () { return 0; };
-    var keepOut = (options && options.keepOut) || function () { return []; };
-    made.keepOut = function () {
-      var boxes = keepOut().slice();
-      var band = below();
-      if (band > 0) boxes.push({ x: -1e6, y: svg.clientHeight - band, w: 2e6, h: 1e6 });
-      return boxes;
-    };
-    var ground = surface(svg, below);
+    var ground = surface(svg);
+    made.keepOut = (options && options.keepOut) || function () { return []; };
+    made.place = ground.place;
     var frames = ground.frames;
     var view = window.Prelude.birdseye(svg, made);
     var goalMark = made.marks.filter(function (mark) { return mark.id === made.goal; })[0];
-    var target = goalMark && goalMark.line.to[0] < WIDTH / 2 ? frames.left : frames.right;
+    var target = goalMark && goalMark.line.to[0] < WIDTH / 2 ? "left" : "right";
     var lastMs = null;
+    // The size the pitch was last laid out for. An observer's first report
+    // is of the size it was mounted at, which must not undo a zoom made since.
+    var mounted = sizeOf(svg);
+    var lastSize = mounted.w && mounted.h ? mounted.w + "x" + mounted.h : "";
 
     // `options` is the renderer's: {still: true} for a picture shown at once.
     function picture(ms, options) {
@@ -298,7 +424,7 @@
       var answer = view.picture(ms, options);
       var scored = answer.drawn.indexOf(made.goal) >= 0;
       ["left", "right"].forEach(function (end) {
-        var lit = scored && frames[end] === target;
+        var lit = scored && end === target;
         frames[end].setAttribute("stroke", lit ? made.goalTone : LINES);
         frames[end].setAttribute("stroke-width", lit ? "0.8" : "0.35");
         if (lit) frames[end].setAttribute("data-highlighted", "");
@@ -307,17 +433,38 @@
       return answer;
     }
 
-    // The pitch laid again for the surface's size now, and the last picture
-    // drawn again on it, still: a resize is not a step starting.
-    function refit() {
-      ground.lay();
+    function redraw() {
       if (lastMs !== null) picture(lastMs, { still: true });
     }
 
-    window.addEventListener("resize", refit);
+    // The pitch laid out again for the box as it is now, at the fit, and the
+    // last picture drawn again on it, still: a resize is not a step starting.
+    function refit() {
+      var px = sizeOf(svg);
+      if (!px.w || !px.h) return;
+      lastSize = px.w + "x" + px.h;
+      ground.lay();
+      redraw();
+    }
+
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () {
+        var px = sizeOf(svg);
+        if (px.w && px.h && px.w + "x" + px.h !== lastSize) refit();
+      }).observe(svg);
+    } else {
+      window.addEventListener("resize", refit);
+    }
 
     return {
-      picture: picture, refit: refit, calm: view.calm,
+      picture: picture, refit: refit, calm: view.calm, redraw: redraw,
+      zoomTo: function (k, unit, pixel) {
+        var scale = ground.zoomTo(k, unit, pixel);
+        redraw();
+        return scale;
+      },
+      resetZoom: function () { ground.reset(); redraw(); },
+      zoom: ground.zoom, unitAt: ground.unitAt, isDown: ground.isDown,
       marks: view.marks, flags: view.flags, steps: view.steps,
     };
   }

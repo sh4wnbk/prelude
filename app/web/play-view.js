@@ -23,11 +23,22 @@
  * picture only ever jumps.
  *
  * **The screen.** The view asks for full screen and then for landscape, each
- * in its own try and catch, which is what an Android phone gives. Where
- * either is missing, as on an iPhone, play-view.css turns the view's content
- * 90 degrees in a portrait viewport and leaves it alone in a landscape one.
- * Leaving full screen from outside, by the back gesture or Escape, closes the
- * view.
+ * in its own try and catch, which is what an Android phone gives, and on
+ * closing it unlocks the orientation and leaves full screen, each in its own
+ * try and catch. Nothing is turned and nothing guesses the phone's way up:
+ * the adapter fits the pitch to the view's own box, left to right when the
+ * box is wider than tall and top to bottom when it is taller. Leaving full
+ * screen from outside, by the back gesture or Escape, closes the view.
+ *
+ * **The shell.** Inside `index.html` the card is in an iframe, where the
+ * safe-area insets read 0, and the shell pads the frame by them. Opening
+ * tells the shell (`prelude:play-view`, open), which drops that padding so
+ * the grass reaches the screen's edges and answers with the insets
+ * (`prelude:safe-area`); the view keeps its buttons and bar inside them.
+ * Closing tells the shell, which puts the padding back.
+ *
+ * **Zoom.** Two fingers pinch the pitch larger or smaller, one finger drags
+ * it while it is larger, and a double tap puts it back.
  *
  * **The bar.** Play and pause and the scrubber, at the bottom. While the
  * recording plays it hides 2 s after the last tap and a tap brings it back;
@@ -187,12 +198,11 @@
       }
       view = adapter.mount(surface, data, card.match.match_id, card.slot,
                            listenerTeam(card.match), {
-                             below: function () { return bar.offsetHeight; },
+                             // The controls over the picture, while they show.
                              keepOut: function () {
-                               return [{
-                                 x: closeBtn.offsetLeft, y: closeBtn.offsetTop,
-                                 w: closeBtn.offsetWidth, h: closeBtn.offsetHeight,
-                               }];
+                               var boxes = [boxOf(closeBtn)];
+                               if (!bar.hasAttribute("data-hidden")) boxes.push(boxOf(bar));
+                               return boxes;
                              },
                            });
       steps = view.steps;
@@ -203,6 +213,15 @@
           if (isOpen) draw(nowMs(), true);
         }, function () {});
       }
+    }
+
+    function boxOf(el) {
+      var outer = surface.getBoundingClientRect();
+      var inner = el.getBoundingClientRect();
+      return {
+        x: inner.left - outer.left, y: inner.top - outer.top,
+        w: inner.width, h: inner.height,
+      };
     }
 
     // --- the bar ----------------------------------------------------------
@@ -229,8 +248,17 @@
       }
     }
 
+    // The flags keep off the bar only while it shows, so the picture is
+    // drawn again when it comes and goes.
+    function setBarHidden(hidden) {
+      if (bar.hasAttribute("data-hidden") === hidden) return;
+      if (hidden) bar.setAttribute("data-hidden", "");
+      else bar.removeAttribute("data-hidden");
+      if (isOpen && view) draw(nowMs(), false);
+    }
+
     function showBar() {
-      bar.removeAttribute("data-hidden");
+      setBarHidden(false);
     }
 
     function armHide() {
@@ -245,7 +273,7 @@
       hideTimer = window.setTimeout(function () {
         hideTimer = null;
         if (isOpen && !audio().paused && !keyboardInBar()) {
-          bar.setAttribute("data-hidden", "");
+          setBarHidden(true);
         }
       }, HIDE_MS);
     }
@@ -258,9 +286,42 @@
       });
     }
 
+    // --- the shell ---------------------------------------------------------
+
+    function inShell() {
+      try {
+        return window.parent && window.parent !== window;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    function tellShell(opened) {
+      if (!inShell()) return;
+      try {
+        window.parent.postMessage({ type: "prelude:play-view", open: opened },
+                                  window.location.origin);
+      } catch (err) {
+        // A shell that cannot be told keeps its padding, which is safe.
+      }
+    }
+
+    window.addEventListener("message", function (e) {
+      if (e.origin !== window.location.origin || !e.data ||
+          e.data.type !== "prelude:safe-area") {
+        return;
+      }
+      ["top", "right", "bottom", "left"].forEach(function (side) {
+        var value = Number(e.data[side]) || 0;
+        dialog.style.setProperty("--pv-safe-" + side, value + "px");
+      });
+      if (isOpen && view) view.refit();
+    });
+
     function open() {
       if (isOpen || !released || !data || !card) return;
       isOpen = true;
+      tellShell(true);
       dialog.hidden = false;
       document.documentElement.classList.add("pv-open-page");
       // The rest of the page is out of reach while the view is up: no focus
@@ -304,18 +365,18 @@
         hideTimer = null;
       }
       var leaving = null;
-      if (wentFullscreen) {
-        wentFullscreen = false;
-        attempt(function () {
-          return screen.orientation && screen.orientation.unlock &&
-                 screen.orientation.unlock();
-        });
-        if (document.fullscreenElement) {
-          leaving = attempt(function () { return document.exitFullscreen(); });
-        }
+      wentFullscreen = false;
+      attempt(function () {
+        return screen.orientation && screen.orientation.unlock &&
+               screen.orientation.unlock();
+      });
+      if (document.fullscreenElement) {
+        leaving = attempt(function () { return document.exitFullscreen(); });
       }
       others().forEach(function (el) { el.inert = false; });
       dialog.hidden = true;
+      tellShell(false);
+      if (view) view.resetZoom();
       document.documentElement.classList.remove("pv-open-page");
       showBar();
       returnFocus();
@@ -353,10 +414,6 @@
       } else if (!isOpen && !document.fullscreenElement) {
         returnFocus();
       }
-    });
-
-    window.addEventListener("resize", function () {
-      if (isOpen && view) view.refit();
     });
 
     dialog.addEventListener("pointerdown", function () {
@@ -401,13 +458,8 @@
     }
 
     function fractionAt(e) {
-      // The track's own frame: in a rotated view the finger's position is
-      // turned back into it, so a drag along the bar scrubs along the bar.
       var rect = track.getBoundingClientRect();
-      var rotated = rect.height > rect.width;
-      var along = rotated ? e.clientY - rect.top : e.clientX - rect.left;
-      var length = rotated ? rect.height : rect.width;
-      return length ? Math.max(0, Math.min(1, along / length)) : 0;
+      return rect.width ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0;
     }
 
     track.addEventListener("pointerdown", function (e) {
@@ -450,6 +502,137 @@
       e.preventDefault();
       seekTo((audio().currentTime + step) / total);
     });
+
+    // --- zoom --------------------------------------------------------------
+
+    //: A tap moves less than this and lifts within TAP_MS; two taps within
+    //: DOUBLE_MS and DOUBLE_PX of each other put the zoom back.
+    var TAP_PX = 10;
+    var TAP_MS = 300;
+    var DOUBLE_MS = 350;
+    var DOUBLE_PX = 30;
+    var touching = {};
+    var pinch = null;
+    var drag = null;
+    var tap = null;
+    var lastTap = null;
+    var pending = null;
+    var pendingFrame = 0;
+
+    function local(e) {
+      var rect = surface.getBoundingClientRect();
+      return [e.clientX - rect.left, e.clientY - rect.top];
+    }
+
+    function count() {
+      return Object.keys(touching).length;
+    }
+
+    function two() {
+      var ids = Object.keys(touching);
+      return [touching[ids[0]], touching[ids[1]]];
+    }
+
+    function distance(a, b) {
+      return Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
+    }
+
+    function middle(a, b) {
+      return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    }
+
+    // One zoom a frame, the latest asked for.
+    function soon(action) {
+      pending = action;
+      if (pendingFrame) return;
+      pendingFrame = window.requestAnimationFrame(function () {
+        pendingFrame = 0;
+        var next = pending;
+        pending = null;
+        if (next && isOpen && view) next();
+      });
+    }
+
+    function startPinch() {
+      var both = two();
+      var mid = middle(both[0], both[1]);
+      pinch = {
+        from: distance(both[0], both[1]) || 1, zoom: view.zoom(),
+        unit: view.unitAt(mid),
+      };
+      drag = null;
+      tap = null;
+    }
+
+    function startDrag(point) {
+      drag = { unit: view.unitAt(point) };
+    }
+
+    surface.addEventListener("pointerdown", function (e) {
+      if (!view) return;
+      touching[e.pointerId] = local(e);
+      try {
+        surface.setPointerCapture(e.pointerId);
+      } catch (err) {
+        // A pointer the engine does not know is not captured; moves still come.
+      }
+      if (count() === 1) {
+        startDrag(touching[e.pointerId]);
+        tap = { id: e.pointerId, at: touching[e.pointerId], t: Date.now() };
+      } else if (count() === 2) {
+        startPinch();
+      }
+    });
+
+    surface.addEventListener("pointermove", function (e) {
+      if (!(e.pointerId in touching) || !view) return;
+      var point = local(e);
+      touching[e.pointerId] = point;
+      if (tap && tap.id === e.pointerId && distance(point, tap.at) > TAP_PX) tap = null;
+      if (pinch && count() >= 2) {
+        var both = two();
+        var scale = pinch.zoom * distance(both[0], both[1]) / pinch.from;
+        var mid = middle(both[0], both[1]);
+        var unit = pinch.unit;
+        soon(function () { view.zoomTo(scale, unit, mid); });
+      } else if (drag && count() === 1 && view.zoom() > 1) {
+        var held = drag.unit;
+        soon(function () { view.zoomTo(view.zoom(), held, point); });
+      }
+    });
+
+    function lift(e) {
+      if (!(e.pointerId in touching)) return;
+      var point = touching[e.pointerId];
+      delete touching[e.pointerId];
+      try {
+        surface.releasePointerCapture(e.pointerId);
+      } catch (err) {
+        // Already released, which is the outcome either way.
+      }
+      var now = Date.now();
+      if (e.type === "pointerup" && tap && tap.id === e.pointerId && now - tap.t < TAP_MS) {
+        if (lastTap && now - lastTap.t < DOUBLE_MS && distance(point, lastTap.at) < DOUBLE_PX) {
+          lastTap = null;
+          soon(function () { view.resetZoom(); });
+        } else {
+          lastTap = { t: now, at: point };
+        }
+      }
+      tap = null;
+      if (count() === 1) {
+        pinch = null;
+        startDrag(touching[Object.keys(touching)[0]]);
+      } else if (count() === 0) {
+        pinch = null;
+        drag = null;
+      }
+    }
+
+    surface.addEventListener("pointerup", lift);
+    surface.addEventListener("pointercancel", lift);
+    // Safari's own pinch gesture would zoom the page instead of the pitch.
+    dialog.addEventListener("gesturestart", function (e) { e.preventDefault(); });
 
     // --- following the recording ------------------------------------------
 

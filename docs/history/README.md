@@ -13,6 +13,7 @@ that describes the repo now.
 
 | File | What is in it |
 | ---- | ------------- |
+| `docs/history/task_4_the_button_and_the_play_view.md` | Task 4 on `birds-eye`: `app/web/play-view.js`, the button, the dialog, one playback, the bar, the CSS rotation and the pitch fitted above the bar |
 | `docs/history/tasks_3_3b_and_3c_the_renderer.md` | Tasks 3, 3b and 3c on `birds-eye`: `app/web/birdseye.js`, `app/web/birdseye-football.js`, the test page and its tests, the eight renders, and the recipient drawn for a completed pass |
 | `docs/history/task_2_the_segment_timings.md` | Task 2 on `birds-eye`: `scripts/align_segments.py`, its three deviations from the spec, `app/web/segment_timings.json` and `tests/test_segment_timings.py` |
 | `docs/history/tasks_1_and_1b_the_play_segments.md` | Tasks 1 and 1b on `birds-eye`: `app/play_segments.py`, the three deviations from its spec, `scripts/write_play_segments.py`, the records map and `draw_from` |
@@ -344,3 +345,19 @@ was about work that is finished and constrains nothing further.
 | 1986 `buddy_scored` draws no actor path | Current state, Open items, On `birds-eye` |
 | Two circles side by side where a pass ends | Current state, Open items, On `birds-eye` |
 | The renderer sets no font family | settled and closed: the play view sets the body font; the test page's sans-serif is in Open items, On `birds-eye` |
+
+### From Task 4, the button and the play view
+
+| Decision, rule or open item | Now lives |
+| --------------------------- | --------- |
+| The button, released with the narration, and no button without segments | Current state, The bird's-eye view, the play view |
+| The dialog, `inert` behind it, full screen and the landscape lock | Current state, The bird's-eye view, the play view, with the undoing on close Task 4b added |
+| The CSS rotation in a portrait viewport | reversed by Task 4b: the pitch fits its own box, and nothing is turned |
+| One playback through the card's handler and seek | Current state, The bird's-eye view, the play view |
+| The still picture on opening and after a seek | Current state, The bird's-eye view, the play view |
+| The bar, its hiding, and focus back on the button | Current state, The bird's-eye view, the play view |
+| The pitch fitted above the bar | reversed by Task 4b: the bar lies over the grass, and flags keep off it while it shows |
+| The amber side is the fan's own answer | Current state, The bird's-eye view, the play view |
+| The safe-area padding applied to the wrong edges in the rotated view | settled and closed: nothing is rotated, and the shell sends the insets |
+| A granted landscape lock is checked only on a phone | the archived record's Found, not fixed, where it still stands |
+| A desktop browser goes full screen too | the archived record's Found, not fixed, where it still stands |

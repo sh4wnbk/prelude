@@ -14,7 +14,8 @@ served from a temporary directory beside copies of `app/web/birdseye.js`,
 Then two PNGs of the play view on the moment card, served from `app/web/`
 itself: a neutral fan with no narrator, so 1986 `storyteller_neutral`, with
 the recording playing from the start of "Butcher" and the view opened on it,
-once at 844 by 390 and once at 390 by 844, where the view is turned.
+once at 844 by 390, where the pitch runs left to right, and once at 390 by
+844, where it runs top to bottom.
 
 Reduced motion is on throughout, so no pulse is caught half grown.
 
@@ -129,15 +130,15 @@ def render_play_view(browser, running, out: Path) -> None:
                  drawnAt: document.getElementById('playViewSurface')
                    .getAttribute('data-drawn-at'),
                  flags: document.querySelectorAll('#playViewSurface [data-flag]').length,
-                 turned: getComputedStyle(document.querySelector('.pv-stage'))
-                   .transform !== 'none',
+                 orientation: document.getElementById('playViewSurface')
+                   .getAttribute('data-orientation'),
                })))"""
         )
         page.screenshot(path=str(out / name))
         print(
             f"{name}: {state['slot']}, playing {not state['paused']}, drawn at "
             f"{state['drawnAt']} ms ({PLAY_VIEW_AT!r} starts at {ms}), "
-            f"{state['flags']} flags, turned {state['turned']}"
+            f"{state['flags']} flags, pitch {state['orientation']}"
         )
         context.close()
 

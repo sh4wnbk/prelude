@@ -86,11 +86,13 @@ resolved by one lookup.
 **The test harness** is 45 files of tests in `tests/` and nine in `tests/browser/`. The
 unit suite is run by `pytest`, which leaves the browser suite out through
 `norecursedirs`; the browser suite is run by naming it, `pytest tests/browser`,
-and drives headless Chromium at 390 by 844 over a local server.
+and drives headless Chromium at 390 by 844 over a local server;
+`tests/browser/test_the_play_view.py` runs in headless WebKit as well.
 
 **The build** is four workflows. `ci.yml` runs on every push and pull request:
-install, fetch the data, the unit suite, the five gates one step each, the
-browser suite, and a step that fails if the run changed a tracked file.
+install, Chromium and WebKit for Playwright, fetch the data, the unit
+suite, the five gates one step each, the browser suite, and a step that fails
+if the run changed a tracked file.
 `pages.yml` deploys on a push that touches `app/web/`. `smoke.yml` runs after
 a Pages deploy succeeds and checks the deployed site and the hosted API.
 `keepalive.yml` pings `/health` on a schedule, behind the `PRELUDE_KEEPALIVE`
@@ -116,7 +118,9 @@ both files and turns each record a slot draws into a mark.
 `app/web/play-view.js` and `app/web/play-view.css` are the play view: a
 button on the moment card's narration player that opens the picture full
 screen, with play and pause and a scrubber that drive the card's own
-recording. The moment card is the one screen that loads the three scripts.
+recording, and pinch zoom on the pitch. The moment card is the one screen
+that loads the three scripts, and `index.html` drops its safe-area padding
+while the view is open.
 `tests/browser/test_birdseye.py` checks the renderer and the adapter on a
 test page outside `app/web/`, `tests/browser/test_the_play_view.py` checks
 the play view on the card, and `scripts/render_birdseye.py` draws the review
@@ -136,7 +140,8 @@ are the seams that let a module be replaced or be someone else's to build.
 | the grounding check | `app/grounding.py` | read by `app/narration.py` and by every script that writes a narration |
 | the goal-call grammar | `app/narration_grammar.py` | read by `app/grounding.py` for a narration that cites nothing |
 | the play segments: `segments(text, facts, persona, side)` | `app/play_segments.py` | read by `scripts/write_play_segments.py`, on `birds-eye` |
-| the bird's-eye renderer: `Prelude.birdseye(svg, {steps, marks, flags, keepOut})`, whose `picture(ms)` answers the ids drawn and the current segment, and `picture(ms, {still: true})` draws with no pulse | `app/web/birdseye.js` | `app/web/birdseye-football.js`, on `birds-eye`, mounted by `app/web/play-view.js` on the moment card |
+| the bird's-eye renderer: `Prelude.birdseye(svg, {steps, marks, flags, keepOut, place})`, whose `picture(ms)` answers the ids drawn and the current segment, and `picture(ms, {still: true})` draws with no pulse | `app/web/birdseye.js` | `app/web/birdseye-football.js`, on `birds-eye`, mounted by `app/web/play-view.js` on the moment card |
+| the shell and the play view: `prelude:play-view` from the card with `open`, and `prelude:safe-area` back from the shell with the four insets in pixels | `app/web/play-view.js` and `app/web/index.html` | the two pages, same origin only, on `birds-eye` |
 | the card's player, for the play view: `Prelude.whenCardPlayer(callback)`, answering `{controls: {audio, toggle, seek, length}, match, slot}` | `app/web/narration-player.js` | read by `app/web/play-view.js`, on `birds-eye` |
 | the slot rule, as one table | `tests/slot_rows.json` | `Prelude.slotFor` in `app/web/match-content.js` and `slot_for` in `app/api.py` |
 | the speech request | `app/tts.py` | Watson Text to Speech, with the delivery from `app/delivery.py` |
@@ -245,17 +250,25 @@ picture's dark chalkboard.
 - Surface: each sport's playing surface drawn as fans know it. Football is a
   deep natural grass pitch with mowing stripes and the standard white
   markings on StatsBomb's 120 by 80, with a goal frame at each end.
-- Edge to edge: the grass fills the whole view with no dark margin, and the
-  120 by 80 pitch is scaled to fit, centred, with equal x and y scale, never
-  stretched. On a phone on its side that is fit to the height. The adapter
-  refits it when the window resizes. The pitch keeps a margin of 4 units at
-  each end and 3 at each side inside the view. In the play view the pitch is
-  fitted into the part above the control bar and centred there, and the
-  grass runs on under the bar; the bar's height is measured whether it is
-  showing or not, so the pitch does not move when the bar hides.
+- Fit to the box, settled in Task 4b: the pitch keeps its true shape, one
+  scale on both axes and StatsBomb's 120 by 80 for the markings, so a mark
+  the check placed in the box is drawn inside the box. It is drawn as large
+  as its box allows with a verge of grass of 3.5 units behind each goal line
+  and 2 beyond each touchline, centred, and the grass fills the rest of the
+  box edge to edge. The adapter watches its own box with a ResizeObserver:
+  wider than tall, the pitch runs left to right; taller than wide, it runs
+  top to bottom with the scoring side attacking upwards. That is the axes
+  swapped in the adapter's `place`, a proper rotation of the points and not a
+  mirror, and nothing is rotated: no CSS transform, no SVG transform, and the
+  text upright. Nothing guesses the phone's way up.
+- Zoom: two fingers pinch the pitch up to 4 times larger about the point
+  between them, one finger drags it while it is larger, and a double tap
+  puts it back; the view box is what changes, so the marks keep their
+  screen size. A resize, and closing, put it back too. Nothing outside the
+  view blocks a pinch: no viewport lock and no `touch-action` outside it.
 - The renderer knows its primitives (actor dot, plain or with an X; object
-  path, solid; actor path, dashed; attempt burst; beat ring; flag; pulse) and
-  no sport, and `tests/browser/test_birdseye.py` holds that none of pitch,
+  path, solid; actor path, dashed; join, dashed with no arrowhead; attempt
+  burst; beat ring; flag; pulse) and no sport, and `tests/browser/test_birdseye.py` holds that none of pitch,
   ball, goal, shot, player, football or soccer is in the file. Everything
   about football is in the adapter.
 - One mark per record a slot's `draw_from` names, from the `start_ms` of the
@@ -269,6 +282,14 @@ picture's dark chalkboard.
   that runs into the net, to the attempt burst at `end_location`. Ball
   Receipt*, Ball Recovery and Pressure are the circle alone. Lines are
   straight, x and y only.
+- The join, settled in Task 4b: where two drawn records in a row put the same
+  player on the ball more than 1 unit apart and nothing drawn joins them, a
+  dashed line runs from the first position to the second, from outside one
+  circle to outside the other, drawn when the second is drawn. On the ball
+  means the actor of a Pass, Carry, Dribble, Shot, Ball Receipt* or Ball
+  Recovery, and after a completed pass its recipient; Pressure and Dribbled
+  Past are a defender's. In 1986 `buddy_scored` it joins each of Maradona's
+  four dribbles to the next, because none of its segments claims a Carry.
 - A recipient is copied only for a completed pass. StatsBomb leaves
   `pass.outcome` out when a pass is complete, and an incomplete pass can
   still name a recipient in the raw record, so a pass with an outcome draws
@@ -286,15 +307,18 @@ picture's dark chalkboard.
 - A line that ends on a circle or ring aims at its centre and stops at its
   radius plus 4px, so the arrowhead sits outside it. The Shot's line is the
   exception and runs into the burst. Sizes are screen pixels, turned into
-  the surface's units each time a picture is drawn.
+  the surface's units each time a picture is drawn. A circle's radius is 3%
+  of the view's short side and never less than 10 px; a ring is 1.7 times
+  it and the burst 2.6 times.
 - Flags: one per player the narration names, showing the words it used, on
   a dark pill with a 1px border tinted by side and a 1px faint stem, at the
   player's most recently drawn circle, from the segment `flag_from` gives. A
   flag goes above; on a collision below, then the stem lengthens in 8px steps,
   until it meets no drawn line, no circle, ring or burst, no other flag, no
   control's box and no edge; only if no length works is it moved sideways and
-  the lengths tried again. In the play view the controls' boxes are the bar
-  and the close button. The name is drawn in the side's colour, in the app's
+  the lengths tried again. In the play view the controls' boxes are the
+  close button, always, and the bar while it shows; the picture is drawn
+  again when the bar comes and goes. The name is drawn in the side's colour, in the app's
   body font, Hanken Grotesk, from `fonts.css`. No jersey numbers. A player
   the narration never names has no flag.
 - `names` come from `app.play_segments.names`: a free name, "past X" and a
@@ -305,9 +329,10 @@ picture's dark chalkboard.
 - The current segment is the latest one started that draws at least one
   record; a segment that draws none never becomes current, so the finished
   picture is current at the Shot. It is drawn at full opacity with its
-  players' flags, and everything earlier at 40%. When a segment starts, a
-  pulse grows on the node it ends at, and there is none under
-  prefers-reduced-motion.
+  players' flags, and its circles glow. Earlier circles, rings, bursts and
+  flags are at 60% in their own colours, and earlier lines at 40%. When a
+  segment starts, a pulse grows on the node it ends at, and there is none
+  under prefers-reduced-motion.
 
 The play view, settled in Task 4 on 2026-11-28:
 
@@ -320,11 +345,16 @@ The play view, settled in Task 4 on 2026-11-28:
   segments file that fails leaves it disabled.
 - The view is a dialog, `aria-modal`, named "Play view", over the whole
   viewport, with the rest of the page `inert` while it is open. It asks for
-  full screen and then for a landscape lock, each in its own try and catch.
-  Where either is missing, the CSS turns the view's content 90 degrees in a
-  portrait viewport and leaves it alone in a landscape one, so the content is
-  always laid out wider than tall. Leaving full screen from outside closes
-  the view.
+  full screen and then for a landscape lock on opening, and on closing it
+  unlocks the orientation and leaves full screen, each in its own try and
+  catch. Leaving full screen from outside closes the view. While it is open,
+  `body` gives up the transform `phone-frame.css` puts on it above 501 px,
+  which would otherwise hold the view inside the bezel.
+- The shell, settled in Task 4b: opening posts `prelude:play-view` to
+  `index.html`, which drops the frame's safe-area padding and answers with
+  the insets it was; the view keeps the close button and the bar's controls
+  inside them, and the bar lies over the grass, translucent. Closing posts
+  again and the padding comes back.
 - One playback: the view has no audio of its own. Its play button goes
   through the card's own play handler and its scrubber through the card's own
   seek, both handed over by `Prelude.whenCardPlayer`. Opening and closing
@@ -346,6 +376,9 @@ The play view, settled in Task 4 on 2026-11-28:
   and `team_b` as the away team, not the slot's: a fan with a side who hears
   the neutral storyteller still sees their side in amber.
 - No "Verified from play data" anywhere in the view.
+- `tests/browser/test_the_play_view.py` runs every test in Chromium and in
+  WebKit. With `is_mobile`, WebKit offers no full screen and no orientation
+  lock, which is the iPhone's case.
 
 **The narration, as it ships**
 
@@ -1027,6 +1060,14 @@ Carried from Tasks 3 to 3c; none is wrong about anything drawn.
 - The test page `tests/browser/pages/birdseye.html` sets sans-serif, so the
   eight picture-only renders are not in the app's body font; the play view
   and its two renders are.
+- Above 501 px wide `index.html` draws the desktop bezel, a 390 by 844 frame.
+  A phone held on its side is wider than that, so in the shell it gets the
+  bezel too, and the play view, which fits its box, is laid out in that tall
+  box. On Android full screen lifts the view out of the frame; on an iPhone
+  on its side it does not. A breakpoint that also asks for height would fix
+  it; that is the shell's layout, not the view's, and is left for Shawn.
+- The bar lies over the grass, so while it shows it can cover the bottom of
+  the pitch and a circle there; flags keep off it, circles and lines do not.
 
 #### For Task 6, the merge of `birds-eye` into `main`
 
@@ -1038,14 +1079,14 @@ Carried from Tasks 3 to 3c; none is wrong about anything drawn.
 ## Next first action
 
 **On the `birds-eye` branch, Task 5 is next: the browser suite for the play
-view.** Task 4, the button and the play view, is done and pushed; the record
-is Last task below, and the two review images of the view are in
-`docs/images/birdseye/`. Task 5 is planned and not yet built: the full matrix
+view.** Task 4, the button and the play view, and Task 4b, what the phone
+test found, are done and pushed; the record of 4b is Last task below, and
+the two review images of the view are in `docs/images/birdseye/`. Task 5 is planned and not yet built: the full matrix
 from `CLAUDE.md`'s definition of done, both matches by team_a, team_b and
 neutral by the narrator unset, Storyteller and Buddy, at 390 by 844 and 844
-by 390, through first load with cleared storage, a slow network, a failed
-fetch, a refresh and a closed and reopened tab, asked of every frame where it
-matters. `tests/browser/test_the_play_view.py` holds what Task 4 asked for and
+by 390, in Chromium and WebKit, through first load with cleared storage, a
+slow network, a failed fetch, a refresh and a closed and reopened tab, asked
+of every frame where it matters. `tests/browser/test_the_play_view.py` holds what Task 4 asked for and
 is where that matrix goes. `main` is unchanged by the branch, so everything
 that follows in this section still describes `main`.
 
@@ -1095,83 +1136,90 @@ timing is not Shawn's: it is taken once, at the end of the lab period.
 applies: open `/health` by hand and wait for the ok before testing a tool,
 recording the demo or handing the URL to a judge.
 
-## Last task: the button and the play view (Task 4, `birds-eye`)
+## Last task: what the phone test found (Task 4b, `birds-eye`)
 
-**What Shawn asked for on 2026-11-28.** An expand button in the corner of the
-moment card's narration player, released with the narration; a full-screen
-play view holding the bird's-eye picture, with full screen and a landscape
-lock where the phone gives them and a CSS rotation where it does not; one
-playback, driven from the view's own bar and the card alike; a bar that hides
-while playing; a collapse icon and Escape; the flags in the app's body font;
-no "Verified from play data" in the view; tests for each; two review images;
-and the docs and the handoff.
+**What Shawn asked for on 2026-11-28.** After trying the view on his phone:
+the CSS rotation and all orientation guessing out, the pitch fitted to the
+view's own box either way up with upright text; Android's full screen and
+landscape lock on opening and both undone on closing; the pitch at its true
+shape as large as fits with a thin verge and grass to the edges; the shell's
+safe-area padding dropped while the view is open; larger circles, earlier
+marks at 60% and lines at 40%, a glow on the current circle; a dashed line
+joining a player's positions where nothing else does; pinch zoom, drag and
+double tap; the play view's tests in WebKit as well as Chromium, locally
+and in CI; the review images again; and the handoff.
 
-**What changed.** `app/web/play-view.js` and `app/web/play-view.css` are new,
-and the moment card loads them with `birdseye.js` and `birdseye-football.js`.
-The card carries the button and the dialog's markup. `app/web/index.html`
-allows `fullscreen` in the shell's iframe. `app/web/narration-player.js`
-answers `wirePlayer` with the card's controls and hands them over through
-`Prelude.whenCardPlayer`; its play handler and its scrubber are unchanged.
-`app/web/birdseye.js` has `picture(ms, {still: true})`, `calm()`, a
-`keepOut` box list for flags, and reads the surface's layout size rather than
-its bounding box. `app/web/birdseye-football.js` fits the pitch above a band
-`below()` answers, passes `keepOut` through, has `refit()`, and asks for its
-two files with `?v=`. `tests/browser/test_the_play_view.py` is new, and
-`tests/browser/test_birdseye.py` splits `READ` out of `DRAWN` so the new file
-reads the view the same way. `scripts/render_birdseye.py` also draws the two
-play view images.
+**What changed.** `app/web/birdseye-football.js` lays the pitch out for its
+own box under a ResizeObserver, with the axes swapped in `place` when the
+box is taller than wide, fits the pitch and its verge, keeps a zoom on the
+view box, and gives a mark a `join`. `app/web/birdseye.js` places every
+point through `place`, sizes circles from the short side, draws joins and
+the current circles' glow, and dims earlier circles and lines by kind.
+`app/web/play-view.js` and `app/web/play-view.css` lose the rotation and
+gain the shell messages, the insets, the zoom gestures and the bar as an
+obstacle only while it shows; `body` gives up `phone-frame.css`'s
+transform while the view is open. `app/web/index.html` answers the card.
+`tests/browser/conftest.py` launches WebKit beside Chromium from one driver,
+`tests/browser/test_the_play_view.py` is rewritten for both engines, and
+`tests/browser/test_birdseye.py` reads lines with no arrowhead and checks
+the join, the glow and the new opacities. `.github/workflows/ci.yml`
+installs WebKit. All ten review images are drawn again.
 
-**The review images.** `scripts/render_birdseye.py` printed, for the two it
-added:
+**The review images.** `scripts/render_birdseye.py` printed, for the two of
+the view:
 
 ```
-play_view_3750191_storyteller_neutral_844x390.png: storyteller_neutral, playing True, drawn at 15218 ms ('Butcher' starts at 15160), 5 flags, turned False
-play_view_3750191_storyteller_neutral_390x844.png: storyteller_neutral, playing True, drawn at 15229 ms ('Butcher' starts at 15160), 5 flags, turned True
+play_view_3750191_storyteller_neutral_844x390.png: storyteller_neutral, playing True, drawn at 15218 ms ('Butcher' starts at 15160), 5 flags, pitch across
+play_view_3750191_storyteller_neutral_390x844.png: storyteller_neutral, playing True, drawn at 15224 ms ('Butcher' starts at 15160), 5 flags, pitch down
 ```
 
-The eight picture-only renders came out byte for byte the same as before.
+**What the work found.**
 
-**A deviation, and why.** The first render of the view at "Butcher" had the
-current flags, Maradona's and Butcher's, under the bar, and while paused the
-bar never hides. So in the play view the pitch is fitted into the part above
-the bar and centred there, with the grass still running under it, and no flag
-is placed on the bar or the close button. The spec said the pitch is centred
-in the view; it is centred above the bar instead. A test holds it for every
-slot at both sizes, and with the band and the boxes turned off the same test
-failed in 12 of its 12 cases.
+1. The CSS rotation was hiding a second problem. Above 501 px wide
+   `phone-frame.css` puts a transform on `body`, and a transformed ancestor
+   holds a fixed element, so without full screen (WebKit, and an iPhone) the
+   view was laid out inside the 390 by 844 bezel at 844 by 390. `body` gives
+   that transform up while the view is open, and the test that nothing is
+   left transformed after closing compares before with after.
+2. In WebKit the ResizeObserver's first report came after a pinch and reset
+   the zoom. The adapter records the size it mounted at, so a first report
+   of the same size does nothing.
+3. A window that is full screen cannot be resized by Playwright, so the
+   resize test takes `requestFullscreen` away first, which is the iPhone's
+   case.
 
 **Choices the spec left open.**
 
-1. The view's scrubber is its own slim element wired to the card's seek,
-   rather than the card's waveform moved into the view. "Shared" is read as
-   one position: a scrub in either moves both.
-2. The view's play button is named "Play buildup narration", as the card's
-   is, and like the card's it keeps that name while playing.
-3. Opening focuses the close button, so the bar is not holding keyboard
-   focus after a finger opens the view.
-4. The amber side is the fan's own answer rather than the slot's.
+1. The verge is 3.5 units behind each goal line, room for the goal frame,
+   and 2 beyond each touchline.
+2. A circle is 3% of the short side, 11.7 px at 390; a ring 1.7 times it and
+   the burst 2.6 times.
+3. A join needs the same player at both ends and more than 1 unit between
+   them, has no arrowhead, and is not drawn when it would not show outside
+   the two circles.
+4. Zoom goes up to 4 times; a resize and closing put it back.
+5. Item 8 asks for "the stretch" to be recorded. Item 2 keeps the pitch's
+   true shape, so it is recorded as the fit: as large as the box allows,
+   never stretched.
 
-**The evidence.** At the start, on a clean tree at `c44669f`:
-`2184 passed` and all five gates at exit 0. At the end: `2184 passed`, all five gates at exit 0, the browser suite `275 passed`
-with `tests/browser/test_the_play_view.py` its 37, and no tracked file
-changed by the run. The CI run is in the report for this commit.
+**The evidence.** At the start, on a clean tree at `56992ab`: `2184 passed`
+and all five gates at exit 0. At the end: `2184 passed`, all five gates at exit 0, and the browser suite `347
+passed`, with `tests/browser/test_the_play_view.py` its 106, 53 in each
+engine, and no tracked file changed by the run. The CI run is in the
+report for this commit.
 
 **Found, not fixed.**
 
-- Headless Chromium grants full screen and refuses the landscape lock, so the
-  suite exercises full screen with the CSS rotation, never a granted lock.
-  The Android path where the lock is granted is checked only on a phone.
-- On an iPhone in portrait the view is rotated by CSS, but
-  `env(safe-area-inset-*)` names the phone's physical edges, so the bar's and
-  the close button's safe-area padding apply to the edges the content is not
-  next to. Nothing is cut off at 390 by 844; a notch in the rotated view is
-  not checked.
-- On a desktop browser the view asks for full screen too, so the whole
-  screen goes to the picture. Escape leaves full screen and closes the view
-  in one press, because leaving full screen closes it.
-- In 1986 `storyteller_neutral` at "Butcher" the Butcher flag sits below
-  Maradona's, both on the same circle, as the placement rule puts them.
-- The full matrix of matches, listeners, narrators and states is Task 5.
+- On a phone held on its side the shell draws its desktop bezel, so on an
+  iPhone the view is laid out in a 390 by 844 box; the fix is the shell's
+  breakpoint, in Open items for Shawn.
+- The bar covers the bottom of the pitch while it shows, as the spec has
+  it; flags keep off it and circles do not.
+- Playwright's WebKit is not Safari on an iPhone: no safe areas, no home
+  indicator, no real pinch. The pinch is tested with synthetic pointer
+  events, which is what the code listens to.
+- Headless Chromium grants full screen and refuses the landscape lock, so a
+  granted lock is still only checked on a phone.
 
 ## History
 
@@ -1181,6 +1229,7 @@ decision now lives.
 
 | File | What is in it |
 | ---- | ------------- |
+| `docs/history/task_4_the_button_and_the_play_view.md` | the button and the play view: the dialog, one playback, the bar, the CSS rotation Task 4b took out and the pitch above the bar it replaced |
 | `docs/history/tasks_3_3b_and_3c_the_renderer.md` | the renderer and the football adapter, the picture as designed and making it read: the two scripts, the test page, the eight renders, the recipient drawn for a completed pass and the deviations agreed with Shawn |
 | `docs/history/task_2_the_segment_timings.md` | when each segment is spoken: the alignment script, its three deviations, the timings file and the test that needs no audio tools |
 | `docs/history/tasks_1_and_1b_the_play_segments.md` | the play segments: the module, the three deviations from its spec, the segments file, the records and `draw_from` |
