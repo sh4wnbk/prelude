@@ -13,6 +13,7 @@ that describes the repo now.
 
 | File | What is in it |
 | ---- | ------------- |
+| `docs/history/tasks_3_3b_and_3c_the_renderer.md` | Tasks 3, 3b and 3c on `birds-eye`: `app/web/birdseye.js`, `app/web/birdseye-football.js`, the test page and its tests, the eight renders, and the recipient drawn for a completed pass |
 | `docs/history/task_2_the_segment_timings.md` | Task 2 on `birds-eye`: `scripts/align_segments.py`, its three deviations from the spec, `app/web/segment_timings.json` and `tests/test_segment_timings.py` |
 | `docs/history/tasks_1_and_1b_the_play_segments.md` | Tasks 1 and 1b on `birds-eye`: `app/play_segments.py`, the three deviations from its spec, `scripts/write_play_segments.py`, the records map and `draw_from` |
 | `docs/history/the_readme_claims_and_the_bobalytics_export.md` | the README's three corrected claims, the Bobalytics export committed, and the rubric session that ran after it |
@@ -327,3 +328,19 @@ was about work that is finished and constrains nothing further.
 | The audio decoded with PyAV, and `small.en` as the model | the archived record's deviations; settled and closed |
 | The recogniser's misheard names | the archived record's Found, not fixed, where it still stands |
 | The docs name `.venv-prelude` where this worktree runs `.venv` | the archived record's Found, not fixed, where it still stands |
+
+### From Tasks 3, 3b and 3c, the renderer and the picture as designed
+
+| Decision, rule or open item | Now lives |
+| --------------------------- | --------- |
+| The renderer knows primitives and names no sport | Current state, The bird's-eye view |
+| A circle per record, the recipient drawn only for a completed pass | Current state, The bird's-eye view |
+| One frame, colour by side, the burst and the goal frame | Current state, The bird's-eye view |
+| Flags at the words that name the player, and how a flag is placed | Current state, The bird's-eye view, with the controls' boxes Task 4 added |
+| A flag moved sideways when no length works; the name in the side's colour | Current state, The bird's-eye view |
+| The pitch's margins of 4 and 3 units | Current state, The bird's-eye view |
+| "Under pressure from X" names no player for a flag | Current state, Open items, On `birds-eye` |
+| Flag placement checked at 844 by 390 only | settled and closed: the play view is always laid out wider than tall, and Task 4 checks it turned at 390 by 844 |
+| 1986 `buddy_scored` draws no actor path | Current state, Open items, On `birds-eye` |
+| Two circles side by side where a pass ends | Current state, Open items, On `birds-eye` |
+| The renderer sets no font family | settled and closed: the play view sets the body font; the test page's sans-serif is in Open items, On `birds-eye` |

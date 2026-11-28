@@ -39,7 +39,8 @@
  * narration used for that player, from the segment `flag_from` gives. A
  * player the narration never names has no flag. No numbers.
  *
- * Not wired into any screen yet.
+ * The moment card's play view (app/web/play-view.js) is the one screen that
+ * mounts it.
  */
 (function () {
   "use strict";
@@ -66,10 +67,13 @@
     "Pressure": "circle",
   };
 
-  function load(base) {
+  // `version`, when given, is asked for as `?v=`, the way the screens ask for
+  // their other files, so a deploy is never answered from an older copy.
+  function load(base, version) {
     var root = base || "";
+    var suffix = version ? "?v=" + encodeURIComponent(version) : "";
     function get(name) {
-      return fetch(root + name).then(function (response) {
+      return fetch(root + name + suffix).then(function (response) {
         if (!response.ok) throw new Error(name + " answered " + response.status);
         return response.json();
       });
@@ -188,20 +192,37 @@
   }
 
   // The view box that shows the whole pitch, centred, at the SVG's own
-  // aspect, so the grass reaches every edge and the scale is equal.
-  function fit(svg) {
-    var rect = svg.getBoundingClientRect();
+  // aspect, so the grass reaches every edge and the scale is equal. The
+  // aspect is the layout size's, which a CSS rotation leaves alone, rather
+  // than the bounding box's, which it swaps.
+  //
+  // `below` is a band of screen pixels along the bottom that a control
+  // covers. The pitch is fitted into the part above it and centred there; the
+  // grass still runs under the band to the edge.
+  function fit(svg, below) {
+    var width = svg.clientWidth, height = svg.clientHeight;
+    if (!width || !height) {
+      var rect = svg.getBoundingClientRect();
+      width = rect.width;
+      height = rect.height;
+    }
     var needW = WIDTH + 2 * MARGIN_X;
     var needH = HEIGHT + 2 * MARGIN_Y;
-    var aspect = rect.width && rect.height ? rect.width / rect.height : needW / needH;
-    var w = needW, h = needH;
-    if (aspect >= needW / needH) w = needH * aspect;
-    else h = needW / aspect;
-    return { x: WIDTH / 2 - w / 2, y: HEIGHT / 2 - h / 2, w: w, h: h };
+    var band = width && height ? Math.max(0, Math.min(below || 0, height / 2)) : 0;
+    var room = height - band;
+    if (!width || !room) {
+      return { x: WIDTH / 2 - needW / 2, y: HEIGHT / 2 - needH / 2, w: needW, h: needH };
+    }
+    var unit = Math.max(needW / width, needH / room);
+    var w = width * unit;
+    return {
+      x: WIDTH / 2 - w / 2, y: HEIGHT / 2 - room * unit / 2,
+      w: w, h: height * unit,
+    };
   }
 
   // The pitch, on StatsBomb's 120 by 80, and a goal frame at each end.
-  function surface(svg) {
+  function surface(svg, below) {
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
     var ground = add(svg, "g", { "data-layer": "surface" });
     var grass = add(ground, "g", { "data-grass": "" });
@@ -233,7 +254,7 @@
     });
 
     function lay() {
-      var box = fit(svg);
+      var box = fit(svg, below());
       svg.setAttribute("viewBox", [box.x, box.y, box.w, box.h].join(" "));
       while (grass.firstChild) grass.removeChild(grass.firstChild);
       var first = Math.floor(box.x / STRIPE);
@@ -250,18 +271,31 @@
     return { frames: frames, lay: lay };
   }
 
-  function mount(svg, data, matchId, slot, listenerTeam) {
+  // `options`, optional: `below()` answers the band of screen pixels along
+  // the bottom that a control covers, and `keepOut()` the boxes, in screen
+  // pixels from the surface's top left, that a flag must not be placed on.
+  // Both are asked again each time the pitch is laid or a picture drawn.
+  function mount(svg, data, matchId, slot, listenerTeam, options) {
     var made = plan(data, matchId, slot, listenerTeam || null);
-    var ground = surface(svg);
+    var below = (options && options.below) || function () { return 0; };
+    var keepOut = (options && options.keepOut) || function () { return []; };
+    made.keepOut = function () {
+      var boxes = keepOut().slice();
+      var band = below();
+      if (band > 0) boxes.push({ x: -1e6, y: svg.clientHeight - band, w: 2e6, h: 1e6 });
+      return boxes;
+    };
+    var ground = surface(svg, below);
     var frames = ground.frames;
     var view = window.Prelude.birdseye(svg, made);
     var goalMark = made.marks.filter(function (mark) { return mark.id === made.goal; })[0];
     var target = goalMark && goalMark.line.to[0] < WIDTH / 2 ? frames.left : frames.right;
     var lastMs = null;
 
-    function picture(ms) {
+    // `options` is the renderer's: {still: true} for a picture shown at once.
+    function picture(ms, options) {
       lastMs = ms;
-      var answer = view.picture(ms);
+      var answer = view.picture(ms, options);
       var scored = answer.drawn.indexOf(made.goal) >= 0;
       ["left", "right"].forEach(function (end) {
         var lit = scored && frames[end] === target;
@@ -273,13 +307,18 @@
       return answer;
     }
 
-    window.addEventListener("resize", function () {
+    // The pitch laid again for the surface's size now, and the last picture
+    // drawn again on it, still: a resize is not a step starting.
+    function refit() {
       ground.lay();
-      if (lastMs !== null) picture(lastMs);
-    });
+      if (lastMs !== null) picture(lastMs, { still: true });
+    }
+
+    window.addEventListener("resize", refit);
 
     return {
-      picture: picture, marks: view.marks, flags: view.flags, steps: view.steps,
+      picture: picture, refit: refit, calm: view.calm,
+      marks: view.marks, flags: view.flags, steps: view.steps,
     };
   }
 

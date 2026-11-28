@@ -1,11 +1,10 @@
 """The bird's-eye renderer and its football adapter, on a test page.
 
 `app/web/birdseye.js` draws primitives up to a time and `app/web/birdseye-
-football.js` turns a slot's records into them on a pitch. Neither is on a
-screen yet, so the page they are checked on is
-`tests/browser/pages/birdseye.html`, served from a temporary directory beside
-copies of the two scripts and the two files they read. Nothing is written into
-the repo.
+football.js` turns a slot's records into them on a pitch. They are checked
+here apart from any screen, on `tests/browser/pages/birdseye.html`, served
+from a temporary directory beside copies of the two scripts and the two files
+they read. Nothing is written into the repo.
 
 The pictures are drawn at 844 by 390, the phone on its side, which is the
 size the review renders in `docs/images/birdseye/` are taken at.
@@ -70,8 +69,10 @@ TONES = "() => [Prelude.birdseyeFootball.AMBER, Prelude.birdseyeFootball.CHALK]"
 #: drawn segment, half its outlined width and its arrowhead's box, each flag
 #: with its pill's box, and anything in the renderer's layers that is none of
 #: those.
-DRAWN = """(ms) => {
-  const answer = window.__view.picture(ms);
+#: `READ` reads whatever picture is on the page, and `DRAWN` draws one at a
+#: time first. `tests/browser/test_the_play_view.py` reads the play view
+#: with `READ`.
+READ = """() => {
   const layer = (name) => document.querySelector('[data-layer="' + name + '"]');
   const boxOf = (el) => { const b = el.getBBox();
     return {x: b.x, y: b.y, w: b.width, h: b.height}; };
@@ -113,10 +114,14 @@ DRAWN = """(ms) => {
                 unplaced: child.hasAttribute('data-unplaced'),
                 box: boxOf(child.querySelector('[data-pill]'))});
   }
-  return {current: answer.current, drawn: answer.drawn, marks: [...marks],
-          other, nodes, lines, flags, opacity,
+  return {marks: [...marks], other, nodes, lines, flags, opacity,
           pulses: document.querySelectorAll('[data-pulse]').length};
 }"""
+
+DRAWN = """(ms) => {
+  const answer = window.__view.picture(ms);
+  return Object.assign((%s)(), {current: answer.current, drawn: answer.drawn});
+}""" % READ
 
 FRAMES = """() => Object.fromEntries(
   [...document.querySelectorAll('[data-goal-frame]')].map((frame) => [

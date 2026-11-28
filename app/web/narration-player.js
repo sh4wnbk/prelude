@@ -10,6 +10,8 @@
  * a playhead and Replay 10s. `start()` finds that markup, works out which
  * recording this fan hears, and hands it over. Its button waits for the words
  * it reads, so the reveal in `app/web/match-content.js` is what releases it.
+ * The card's play view (`app/web/play-view.js`) is handed the same player
+ * through `Prelude.whenCardPlayer`, so it has no recording of its own.
  *
  * The Moments list is one card with a recording and the rest without. Those
  * cards are built by `match-content.js`, which owns that markup and holds the
@@ -402,6 +404,18 @@
       e.preventDefault();
       seekToFraction((audio.currentTime + step) / total);
     });
+
+    // What the play view on the moment card is handed (app/web/play-view.js).
+    // It plays and pauses through this button's own handler, so there is one
+    // path into play() and the card's icon follows either control; and it
+    // seeks through seekToFraction, so the card's bars, playhead and clock
+    // follow a scrub made in the view.
+    return {
+      audio: audio,
+      toggle: function () { playBtn.click(); },
+      seek: seekToFraction,
+      length: playLength
+    };
   }
 
   // --- the Moments list ----------------------------------------------------
@@ -455,6 +469,21 @@
 
   // --- the moment card -----------------------------------------------------
 
+  // The card's player, once it exists, for the play view: the controls
+  // wirePlayer answers with, the match and the slot whose recording it plays.
+  // A card that never gets a recording never calls back.
+  var cardPlayer = null;
+  var cardWaiting = [];
+
+  function whenCardPlayer(callback) {
+    if (cardPlayer) { callback(cardPlayer); return; }
+    cardWaiting.push(callback);
+  }
+
+  if (window.Prelude) {
+    Prelude.whenCardPlayer = whenCardPlayer;
+  }
+
   function start() {
     var playBtn = document.getElementById('playBtn');
     var playIcon = document.getElementById('playIcon');
@@ -504,7 +533,7 @@
         return;
       }
 
-      wirePlayer({
+      var controls = wirePlayer({
         file: file,
         playBtn: playBtn,
         playIcon: playIcon,
@@ -528,6 +557,8 @@
         // button stays disabled for the life of the page.
         whenReady: Prelude.whenNarrationShown
       });
+      cardPlayer = { controls: controls, match: match, slot: key };
+      while (cardWaiting.length) cardWaiting.shift()(cardPlayer);
     });
   }
 

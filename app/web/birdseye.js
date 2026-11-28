@@ -15,8 +15,10 @@
  *                  latest circle
  *   pulse          a ring that grows and fades where a step ends
  *
- * `create(svg, {steps, marks, flags})`. `steps` are the start times of the
- * steps, in milliseconds and in order. A mark is {id, step, at, tone,
+ * `create(svg, {steps, marks, flags, keepOut})`. `steps` are the start times
+ * of the steps, in milliseconds and in order. `keepOut`, optional, is a
+ * function answering boxes {x, y, w, h} in screen pixels from the surface's
+ * top left, where a control sits over the surface and no flag may go. A mark is {id, step, at, tone,
  * crossed, actor, ring, line, end}, with `line` null or {to, dashed, burst}
  * and `end` null or {actor, tone, crossed}. A flag is {actor, text, tone,
  * fromStep}.
@@ -28,14 +30,16 @@
  *
  * **The current step** is the latest step started that has at least one
  * mark: a step with none never becomes current. `picture(ms)` answers
- * {drawn, current}. The current step's marks, and the flags of the actors in
- * it, are at full opacity and everything earlier at 40%. When the current
- * step changes, a pulse grows on the point it ends at, except under
- * prefers-reduced-motion.
+ * {drawn, current}, and `picture(ms, {still: true})` draws it with no
+ * pulse, for a picture shown at once rather than a step starting; `calm()`
+ * takes away a pulse still growing. The current step's marks, and the flags
+ * of the actors in it, are at full opacity and everything earlier at 40%.
+ * When the current step changes, a pulse grows on the point it ends at,
+ * except in a still picture and under prefers-reduced-motion.
  *
  * **A flag** goes above its actor's latest circle; where its box would meet
- * a drawn line, a circle, a ring, a burst, another flag or the edge of the
- * surface, it goes below, then the stem lengthens in 8px steps, above then
+ * a drawn line, a circle, a ring, a burst, another flag, a control's box or
+ * the edge of the surface, it goes below, then the stem lengthens in 8px steps, above then
  * below. Only if no length works is it moved sideways and the lengths tried
  * again.
  *
@@ -121,6 +125,7 @@
     var steps = plan.steps;
     var marks = plan.marks;
     var flags = plan.flags || [];
+    var keepOut = plan.keepOut || function () { return []; };
     var prefix = "birdseye" + (made += 1) + "-";
 
     var marked = {};
@@ -156,10 +161,18 @@
     }
 
     // Surface units per screen pixel, as preserveAspectRatio "meet" fits it.
+    // The layout size, not the bounding box: a surface turned on its side by
+    // a CSS rotation keeps its own width and height, and its bounding box
+    // swaps them.
     function unitsPerPixel(view) {
-      var rect = svg.getBoundingClientRect();
-      if (!rect.width || !rect.height) return view.w / 844;
-      return Math.max(view.w / rect.width, view.h / rect.height);
+      var width = svg.clientWidth, height = svg.clientHeight;
+      if (!width || !height) {
+        var rect = svg.getBoundingClientRect();
+        width = rect.width;
+        height = rect.height;
+      }
+      if (!width || !height) return view.w / 844;
+      return Math.max(view.w / width, view.h / height);
     }
 
     function clear(layer) {
@@ -174,7 +187,17 @@
       return found;
     }
 
-    function picture(ms) {
+    // Takes away any pulse still growing.
+    function calm() {
+      clear(layers.pulse);
+    }
+
+    // `options.still` draws the picture with no pulse and takes away any
+    // pulse still growing: a picture drawn at once, on opening or after a
+    // seek, rather than a step starting as it plays.
+    function picture(ms, options) {
+      var still = !!(options && options.still);
+      if (still) calm();
       var view = box();
       var u = unitsPerPixel(view);
       var now = current(ms);
@@ -360,6 +383,10 @@
         };
       });
       var reach = (Math.max(HEAD_WIDTH, LINE + 2 * RIM) / 2 + 1) * u;
+      // The controls' boxes, turned from screen pixels into surface units.
+      var covered = keepOut().map(function (one) {
+        return { x: view.x + one.x * u, y: view.y + one.y * u, w: one.w * u, h: one.h * u };
+      });
 
       shown.forEach(function (flag) {
         var anchor = latest[flag.actor].at;
@@ -390,6 +417,7 @@
           }
           var wide = grow(candidate, reach);
           return !taken.some(function (other) { return meets(candidate, other); }) &&
+                 !covered.some(function (other) { return meets(candidate, other); }) &&
                  !obstacles.some(function (other) { return meets(candidate, other); }) &&
                  !segments.some(function (one) { return crosses(one, wide); });
         }
@@ -428,7 +456,7 @@
         text.setAttribute("y", String(chosen.y + h / 2));
       });
 
-      if (now !== lastCurrent && now >= 0 && !reducedMotion()) {
+      if (now !== lastCurrent && now >= 0 && !still && !reducedMotion()) {
         var ending = drawn.filter(function (mark) { return mark.step === now; });
         var last = ending[ending.length - 1];
         var at = last.line ? last.line.to : last.at;
@@ -455,7 +483,7 @@
       return { drawn: drawn.map(function (mark) { return mark.id; }), current: now };
     }
 
-    return { picture: picture, marks: marks, flags: flags, steps: steps };
+    return { picture: picture, calm: calm, marks: marks, flags: flags, steps: steps };
   }
 
   window.Prelude = window.Prelude || {};
