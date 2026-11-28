@@ -13,14 +13,12 @@ event id a segment names to fields copied unchanged out of
     location      event["location"], or null where the record has none
     end_location  event["pass" | "carry" | "shot"]["end_location"], or null
                   where the record is none of the three
-    label         the player's `player_nickname` in
-                  `data/raw/lineups/<match_id>.json` where that file records
-                  one, else `player`; null where `player` is null
+    outcome       event["shot"]["outcome"]["name"], on a Shot record only
 
-Nothing is derived: every value is a field of one raw record, and `label` is
-the lineups file's field for the same player.
+Nothing is derived: every value is a field of one raw record.
 
-Each slot is `{"segments": [...], "draw_from": {event_id: n}}`. `draw_from`
+Each slot is `{"segments": [...], "draw_from": {event_id: n}, "names":
+{player: words}, "flag_from": {player: n}}`. `draw_from`
 says, for every record the slot's segments name, the index of the segment at
 which that record is first drawn, listed in clock order (the record's own
 `index`). The rule, record by record in clock order: the earliest segment that
@@ -29,6 +27,13 @@ drawn at; where no segment from there on claims it, that floor itself. So the
 draw never goes back in time: `draw_from` is non-decreasing in clock order,
 and a record a broad early claim also holds ("picked it up" holds the shot)
 is still drawn where the play has reached it ("scored").
+
+`names` maps each recorded player name the narration names, by a free name,
+"past X" or a chain, to the words it first used for that player, from
+`app.play_segments.names`. A player it never names that way has no entry.
+`flag_from` gives each of those players the segment their name is first shown
+at: the first segment starting at or after the first saying, or the player's
+first drawn segment, whichever is later.
 
 The facts are built the way `freeze_authored` in `scripts/freeze_narrations.py`
 builds them, from its `HEROES`, and each slot is cut in the narrator
@@ -53,7 +58,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app.narration_prompt import facts_from_buildup  # noqa: E402
-from app.play_segments import segments  # noqa: E402
+from app.play_segments import names, segments  # noqa: E402
 from app.recorded_names import recorded_nicknames, recorded_teams  # noqa: E402
 from app.statsbomb_event_feed import StatsBombEventFeed  # noqa: E402
 from scripts.freeze_narrations import HEROES, moment_at  # noqa: E402
@@ -69,7 +74,8 @@ _ENDS_IN = ("pass", "carry", "shot")
 _NOTE = (
     "Written by scripts/write_play_segments.py. For each frozen narration, "
     "the words that say an event happened and the events that hold them; "
-    "records are fields copied unchanged from data/raw/events/."
+    "records are fields copied unchanged from data/raw/events/; names are "
+    "the words each narration first used for a player."
 )
 
 
@@ -78,22 +84,23 @@ def _name(event: dict, field: str):
     return block["name"] if block else None
 
 
-def _record(event: dict, nicknames) -> dict:
+def _record(event: dict) -> dict:
     end = None
     for field in _ENDS_IN:
         if field in event:
             end = event[field].get("end_location")
             break
-    player = _name(event, "player")
-    return {
+    record = {
         "index": event["index"],
         "type": _name(event, "type"),
         "team": _name(event, "team"),
-        "player": player,
+        "player": _name(event, "player"),
         "location": event.get("location"),
         "end_location": end,
-        "label": nicknames.get(player, player) if player else None,
     }
+    if record["type"] == "Shot":
+        record["outcome"] = event["shot"]["outcome"]["name"]
+    return record
 
 
 def draw_from(found: list[dict], records: dict) -> dict:
@@ -112,6 +119,29 @@ def draw_from(found: list[dict], records: dict) -> dict:
     return drawn
 
 
+def flag_from(found: list[dict], said: dict, drawn: dict, records: dict) -> dict:
+    """Each named player's first flagged segment. See the module docstring."""
+    out: dict = {}
+    for player, first in said.items():
+        after = [
+            number
+            for number, segment in enumerate(found)
+            if segment["start_char"] >= first["at"]
+        ]
+        if not after:
+            raise SystemExit(
+                f"{player} is first named at {first['at']}, after every segment"
+            )
+        own = [
+            at for event_id, at in drawn.items()
+            if records[event_id]["player"] == player
+        ]
+        if not own:
+            raise SystemExit(f"{player} is named but none of his records is drawn")
+        out[player] = max(after[0], min(own))
+    return out
+
+
 def build() -> tuple[dict, list[str]]:
     """The document, and one line per slot saying how many segments it has."""
     frozen = json.loads(NARRATIONS.read_text(encoding="utf-8"))["narrations"]
@@ -120,14 +150,14 @@ def build() -> tuple[dict, list[str]]:
     lines: list[str] = []
     for year, match_id, minute, second in HEROES:
         moment = moment_at(feed, match_id, minute, second)
-        nicknames = recorded_nicknames(match_id)
         facts = facts_from_buildup(
             feed.buildup(match_id, moment),
-            nicknames,
+            recorded_nicknames(match_id),
             recorded_teams(match_id),
         )
         slots = frozen[str(match_id)]["slots"]
         cut: dict = {}
+        said: dict = {}
         wanted: set[str] = set()
         for key in sorted(slots):
             slot = slots[key]
@@ -135,6 +165,9 @@ def build() -> tuple[dict, list[str]]:
                 slot["text"], facts, narrator_for(key), slot["listener_side"]
             )
             cut[key] = found
+            said[key] = names(
+                slot["text"], facts, narrator_for(key), slot["listener_side"]
+            )
             for segment in found:
                 wanted.update(segment["event_ids"])
 
@@ -149,16 +182,21 @@ def build() -> tuple[dict, list[str]]:
                 + ", ".join(missing)
             )
         records = {
-            event_id: _record(by_id[event_id], nicknames)
+            event_id: _record(by_id[event_id])
             for event_id in sorted(wanted, key=lambda one: by_id[one]["index"])
         }
-        matches[str(match_id)] = {
-            "slots": {
-                key: {"segments": found, "draw_from": draw_from(found, records)}
-                for key, found in cut.items()
-            },
-            "records": records,
-        }
+        slots_doc: dict = {}
+        for key, found in cut.items():
+            drawn = draw_from(found, records)
+            slots_doc[key] = {
+                "segments": found,
+                "draw_from": drawn,
+                "names": {
+                    player: first["said"] for player, first in said[key].items()
+                },
+                "flag_from": flag_from(found, said[key], drawn, records),
+            }
+        matches[str(match_id)] = {"slots": slots_doc, "records": records}
         for key, slot in matches[str(match_id)]["slots"].items():
             found = slot["segments"]
             lines.append(

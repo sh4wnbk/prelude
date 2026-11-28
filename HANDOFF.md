@@ -106,13 +106,15 @@ event carries in `data/raw/` and a `draw_from` table per slot, and `--check`
 compares without writing. `scripts/align_segments.py`, offline, times each
 segment in its recording and writes `app/web/segment_timings.json`, which
 `tests/test_segment_timings.py` holds to the segments and to the committed
-MP3s. Each record carries a `label`, the lineups file's `player_nickname`
-where it has one and the recorded name otherwise. `app/web/birdseye.js` is
-the renderer, which draws five primitives on an SVG surface up to a time and
-names no sport, and `app/web/birdseye-football.js` is the adapter, which reads
-both files and turns each record a slot draws into one of them.
+MP3s. Each slot also carries `names`, the words the narration first used for
+each player it names, and `flag_from`, and each Shot record its `outcome`.
+`app/web/birdseye.js` is the renderer, which draws marks and name flags on an
+SVG surface up to a time and names no sport, and
+`app/web/birdseye-football.js` is the adapter, which draws the pitch, reads
+both files and turns each record a slot draws into a mark.
 `tests/browser/test_birdseye.py` checks the two on a test page outside
-`app/web/`. No screen loads either script yet. `main` does not have any of
+`app/web/`, and `scripts/render_birdseye.py` draws the review renders in
+`docs/images/birdseye/`. No screen loads either script yet. `main` does not have any of
 it, so the deployed site and the hosted API are unchanged.
 
 ### The interfaces
@@ -128,7 +130,7 @@ are the seams that let a module be replaced or be someone else's to build.
 | the grounding check | `app/grounding.py` | read by `app/narration.py` and by every script that writes a narration |
 | the goal-call grammar | `app/narration_grammar.py` | read by `app/grounding.py` for a narration that cites nothing |
 | the play segments: `segments(text, facts, persona, side)` | `app/play_segments.py` | read by `scripts/write_play_segments.py`, on `birds-eye` |
-| the bird's-eye renderer: `Prelude.birdseye(svg, marks)`, answering `picture(ms)` | `app/web/birdseye.js` | `app/web/birdseye-football.js`, on `birds-eye`; no screen loads either yet |
+| the bird's-eye renderer: `Prelude.birdseye(svg, {steps, marks, flags})`, whose `picture(ms)` answers the ids drawn and the current segment | `app/web/birdseye.js` | `app/web/birdseye-football.js`, on `birds-eye`; no screen loads either yet |
 | the slot rule, as one table | `tests/slot_rows.json` | `Prelude.slotFor` in `app/web/match-content.js` and `slot_for` in `app/api.py` |
 | the speech request | `app/tts.py` | Watson Text to Speech, with the delivery from `app/delivery.py` |
 | the Orchestrate tool contract | `orchestrate/prelude_tools.yaml` | checked against `app.openapi()` by `tests/test_orchestrate_spec.py` |
@@ -228,30 +230,49 @@ app claims.
 
 **The bird's-eye view, on the `birds-eye` branch only**
 
-- The renderer knows five primitives (actor dot, plain or with an X; object
-  path; actor path; attempt burst; beat ring) and no sport, and
-  `tests/browser/test_birdseye.py` holds that none of pitch, ball, goal, shot,
-  player, football or soccer is in the file. Everything about football is in
-  the adapter.
-- One mark per record a slot's `draw_from` names, starting at the `start_ms`
-  of the segment `draw_from` gives it. `picture(ms)` draws every mark whose
-  start is at or before `ms`, so the finished picture is exactly `draw_from`.
-- Pass is an object path, Carry an actor path, Dribble and Dribbled Past a
-  beat ring, Shot an attempt burst, and Ball Receipt*, Ball Recovery and
-  Pressure an actor dot. A path is straight from `location` to
-  `end_location`, x and y only.
+The design was settled with Shawn on 2026-11-28 and replaced the first
+picture's dark chalkboard.
+
+- Surface: each sport's playing surface drawn as fans know it. Football is a
+  grass pitch with mowing stripes and the standard white markings on
+  StatsBomb's 120 by 80, with a goal frame at each end.
+- The renderer knows its primitives (actor dot, plain or with an X; object
+  path, solid; actor path, dashed; attempt burst; beat ring; flag; pulse) and
+  no sport, and `tests/browser/test_birdseye.py` holds that none of pitch,
+  ball, goal, shot, player, football or soccer is in the file. Everything
+  about football is in the adapter.
+- One mark per record a slot's `draw_from` names, from the `start_ms` of the
+  segment `draw_from` gives it, so the finished picture is exactly
+  `draw_from`. Pass is an object path, Carry an actor path, Dribble and
+  Dribbled Past a beat ring, Ball Receipt*, Ball Recovery and Pressure an
+  actor dot, and Shot an object path from `location` to `end_location` with
+  the attempt burst at its end. Lines are straight, x and y only.
 - One frame: every record of the side that did not score is turned to
-  (120 - x, 80 - y). The scoring side is the team of the match's one Shot
-  record; the adapter throws if the records hold Shots by more or fewer than
-  one team.
-- The scoring side's actors are plain circles and the other side's carry an
-  X. The listener's side is amber and everything else chalk white; a neutral
-  listener gets no amber. No team colours, because nothing in the repo
-  records them.
-- A name is the record's `label`, written where its actor was last drawn,
-  above a scoring-side mark and below the other side's. A label is the
-  lineups file's `player_nickname` or the recorded name, never a shortening
-  of this repo's.
+  (120 - x, 80 - y). The scoring side is the team of the one Shot whose
+  outcome is Goal, and anything else throws.
+- Colour by side: the listener's side amber, everything else chalk white,
+  and a neutral listener gets no amber. No team colours, because nothing in
+  the repo records them. Line style by kind. Every line and ring has a thin
+  dark outline so it reads on grass. Once the Shot is drawn, its goal frame is
+  drawn in the scoring side's colour, so amber only for a fan of the scoring
+  side.
+- A line that ends on a node aims at its centre and stops at its radius plus
+  4px, so the arrowhead sits outside it. Sizes are screen pixels, turned into
+  the surface's units each time a picture is drawn.
+- Flags: one per player the narration names, showing the words it used, on
+  a dark pill with a 1px border tinted by side and a 1px faint stem, at the
+  player's most recently drawn mark, from the segment `flag_from` gives. A
+  flag goes above; on a collision below, then the stem lengthens in 8px steps,
+  until it meets no flag, no node and no edge. No jersey numbers. A player
+  the narration never names has no flag.
+- `names` come from `app.play_segments.names`: a free name, "past X" and a
+  chain name a player, and the first saying wins. `flag_from` is the first
+  segment starting at or after that saying, or the player's first drawn
+  segment, whichever is later.
+- The current segment, the latest one started, is drawn at full opacity with
+  its players' flags, and everything earlier at 40%. When a segment starts, a
+  pulse grows on the node it ends at, and there is none under
+  prefers-reduced-motion.
 
 **The narration, as it ships**
 
@@ -929,9 +950,16 @@ Items found during Phase 2 that belong with the wiring, not before it:
 ## Next first action
 
 **On the `birds-eye` branch, Task 4 is next: the button and the overlay.**
-Task 3, the renderer and the football adapter, is done and pushed; the record
-is Last task below, and its report carries each slot's finished picture. Task
-4 puts the view on a screen. `main` is unchanged by the branch, so everything
+Task 3 and Task 3b, the renderer and the football adapter and then the
+picture as designed, are done and pushed; the record is Last task below, and
+the renders are in `docs/images/birdseye/`. Task 4 puts the view on a screen,
+and it holds, as planned and not yet built:
+
+- the button that opens the view and the overlay it opens in;
+- a bottom control bar: play and pause, and a scrubber shared with the
+  card's player. It hides after 2 s only while playing, and never while it has
+  keyboard focus;
+- a collapse icon in the top corner. `main` is unchanged by the branch, so everything
 that follows in this section still describes `main`.
 
 **The app is finished for the demo, it claims only what the code does, the
@@ -980,51 +1008,59 @@ timing is not Shawn's: it is taken once, at the end of the lab period.
 applies: open `/health` by hand and wait for the ok before testing a tool,
 recording the demo or handing the URL to a judge.
 
-## Last task: the renderer and the football adapter (Task 3, `birds-eye`)
+## Last task: the renderer and the football adapter, then the picture as designed (Tasks 3 and 3b, `birds-eye`)
 
-**What Shawn asked for on 2026-11-28.** A renderer that knows only
+**What Shawn asked for on 2026-11-28.** Task 3: a renderer that knows only
 primitives and names no sport, a football adapter that turns each slot's
-records into them in one frame, a label on each record from the lineups file,
-browser tests from a test page outside `app/web/`, and no screen wired yet.
+records into them in one frame, browser tests from a test page outside
+`app/web/`, and no screen wired yet. Task 3b: the picture as designed, which
+Current state carries under The bird's-eye view: the pitch, flags with the
+narration's names, dimming, the pulse, the shot drawn to the goal frame, and
+review renders committed.
 
-**What changed.** `scripts/write_play_segments.py` writes a `label` on each
-record, and `app/web/play_segments.json` is regenerated with only that field
-added; `--check` exits 0. `app/web/birdseye.js` and
+**What changed.** `app/play_segments.py` has `names(text, facts, persona,
+side)`. `scripts/write_play_segments.py` writes `names` and `flag_from` per
+slot and a Shot's `outcome`, and `app/web/play_segments.json` is
+regenerated; `--check` exits 0. Task 3 had written a `label` per record from
+the lineups file; 3b removed it and its tests, because a flag shows the words
+the narration said. `app/web/birdseye.js` and
 `app/web/birdseye-football.js` are new, and so are
-`tests/browser/pages/birdseye.html` and `tests/browser/test_birdseye.py`.
-`tests/test_play_segments.py` holds the labels. Current state carries the
-rules under The bird's-eye view.
+`tests/browser/pages/birdseye.html`, `tests/browser/test_birdseye.py`,
+`scripts/render_birdseye.py` and the seven renders in
+`docs/images/birdseye/`.
 
-**Choices the spec left open, each recorded in Current state.**
+**Choices the spec left open.**
 
-1. The scoring side is the team of the match's one Shot record, since the
-   records carry no shot outcome. The adapter throws rather than guess if
-   that is not exactly one team.
-2. A name is written once per actor, where that actor was last drawn, and
-   below a mark of the side that did not score, so the two actors of one
-   duel do not write over each other. The text has a dark halo so it reads
-   where a line crosses it.
-3. The surface is the 120 by 80 area and its edge, with no markings, which
-   is what the spec named.
+1. A flag that finds no free place above or below at any stem length is
+   moved sideways by half its width and the lengths tried again. A flag that
+   found no place at all would carry `data-unplaced`, and the test fails on
+   one; none of the six finished pictures has one at 844 by 390.
+2. The current segment is the latest one started even when it draws no
+   record, so a picture whose last segment draws nothing ("with his left
+   foot") has every mark at 40%. That is the rule as written.
+3. A flag's name text is drawn in the side's colour, like its border.
 
-**The evidence.** At the start, on a clean tree: `pytest -q` reported
-`2177 passed` and all five gates exited 0. At the end: `2179 passed`, all five
-gates at exit 0, `pytest tests/browser` reported `191 passed`, and the tree
-was clean after the suite. The screenshots and the CI run are in the report
-for this commit.
+**The evidence.** At the start of Task 3, on a clean tree: `2177 passed` and
+all five gates at exit 0. At the end of 3b: `2183 passed`, all five gates at
+exit 0, the browser suite passing and the tree clean after it. The figures
+and the CI run are in the report for this commit.
 
 **Found, not fixed.**
 
+- Every finished picture is dimmed throughout, by choice 2 above. If the
+  finished picture should read at full strength, the rule needs a decision.
+- Where a name sits inside a chain span ("on to MacAllister", "set up Di
+  María"), that segment starts before the name, so by the `flag_from` rule
+  the flag comes one segment later than the words.
+- "Under pressure from X" does not name a player for a flag, because only a
+  free name, "past X" and a chain do; in the six slots every drawn player is
+  named another way, so no flag is missing today.
+- Flag placement is checked at 844 by 390 only. At 390 by 844 the pitch is
+  smaller against the same pixel sizes, and Task 4 decides which way up the
+  overlay is.
 - 1986 `buddy_scored` draws no actor path: none of its segments claims a
-  Carry, so `draw_from` holds none and the picture is eleven separate marks
-  with nothing joining them. That is the segments, not the renderer.
-- Names can still touch where two actors stand close: in 1986 the labels
-  for Enrique (or Reid) and Beardsley sit against each other. No placement
-  beyond above and below was attempted.
-- The surface has no markings, so nothing on it says which way the scoring
-  side attacks beyond where the attempt burst is.
-- The renderer sets no font family; the test page sets sans-serif, and the
-  screen in Task 4 will have to set its own.
+  Carry. That is the segments, not the renderer.
+- The renderer sets no font family; the test page sets sans-serif.
 
 ## History
 

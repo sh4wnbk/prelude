@@ -21,11 +21,11 @@ import pytest
 
 from app.grounding import goal_call_reader, sentences
 from app.narration_grammar import SPAN_KEYS, support
-from app.recorded_names import recorded_nicknames
 from app.play_segments import (
     NotGrounded,
     _fold_pressure_into_presser,
     move_span,
+    names,
     segments,
 )
 from scripts.narrator_candidates import narrator_for
@@ -120,6 +120,15 @@ def cut(match_id: str, key: str) -> tuple[str, list[dict]]:
         one["text"],
         slot_facts(match_id),
         narrator_for(key),
+        one["listener_side"],
+    )
+
+
+def slot_inputs(match_id: str, key: str):
+    """What `segments` and `names` are called with for one frozen slot."""
+    one = slot(match_id, key)
+    return (
+        one["text"], slot_facts(match_id), narrator_for(key),
         one["listener_side"],
     )
 
@@ -423,7 +432,6 @@ class TestTheSegmentsFile:
             "player": "Julián Álvarez",
             "location": [63.2, 68.2],
             "end_location": [99.3, 54.9],
-            "label": "Julián Álvarez",
         }
         assert records["3750191"]["records"][GOAL_SHOT["3750191"]] == {
             "index": 1971,
@@ -432,7 +440,7 @@ class TestTheSegmentsFile:
             "player": "Diego Armando Maradona",
             "location": [113.4, 49.5],
             "end_location": [120.0, 41.7, 0.2],
-            "label": "Diego Armando Maradona",
+            "outcome": "Goal",
         }
         assert records["3750191"]["records"][
             "3fa18492-7ff8-46ec-8fce-c045726a8d36"
@@ -443,7 +451,6 @@ class TestTheSegmentsFile:
             "player": "Peter Beardsley",
             "location": [64.9, 20.9],
             "end_location": None,
-            "label": "Peter Beardsley",
         }
 
     def test_records_are_exactly_the_events_the_segments_name(self):
@@ -480,19 +487,72 @@ class TestTheSegmentsFile:
                     {},
                 )
                 assert record["end_location"] == block.get("end_location")
+                if record["type"] == "Shot":
+                    assert record["outcome"] == event["shot"]["outcome"]["name"]
+                else:
+                    assert "outcome" not in record
 
-    def test_every_label_is_the_lineups_nickname_or_the_recorded_name(self):
+    def test_each_match_has_one_shot_and_it_is_the_goal(self):
         document = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))
         for match_id, entry in document["matches"].items():
-            nicknames = recorded_nicknames(int(match_id))
-            for record in entry["records"].values():
-                player = record["player"]
-                assert record["label"] == nicknames.get(player, player)
+            shots = [r for r in entry["records"].values() if r["type"] == "Shot"]
+            assert [shot["outcome"] for shot in shots] == ["Goal"], match_id
 
-    def test_a_recorded_nickname_is_the_label(self):
-        records = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))[
+    def test_names_are_the_readers_first_words_for_each_player(self):
+        document = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))
+        for match_id, key in EVERY_SLOT:
+            text, facts, persona, side = slot_inputs(match_id, key)
+            first = names(text, facts, persona, side)
+            slot_doc = document["matches"][match_id]["slots"][key]
+            assert slot_doc["names"] == {
+                player: one["said"] for player, one in first.items()
+            }
+            for one in first.values():
+                assert text[one["at"]:one["at"] + len(one["said"])] == one["said"]
+
+    def test_the_1986_names_as_the_narration_says_them(self):
+        slot_doc = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))[
             "matches"
-        ]["3869685"]["records"]
-        labels = {record["player"]: record["label"] for record in records.values()}
-        assert labels["Lionel Andrés Messi Cuccittini"] == "Lionel Messi"
-        assert labels["Alexis Mac Allister"] == "Alexis MacAllister"
+        ]["3750191"]["slots"]["storyteller_neutral"]
+        assert slot_doc["names"] == {
+            "José Luis Cuciuffo": "Cuciuffo",
+            "Héctor Adolfo Enrique": "Enrique",
+            "Diego Armando Maradona": "Maradona",
+            "Peter Beardsley": "Beardsley",
+            "Terry Butcher": "Butcher",
+            "Terry Fenwick": "Fenwick",
+            "Peter Shilton": "Shilton",
+        }
+
+    def test_a_player_never_named_has_no_entry(self):
+        slot_doc = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))[
+            "matches"
+        ]["3750191"]["slots"]["buddy_scored"]
+        assert "Peter Reid" not in slot_doc["names"]
+        assert "Peter Reid" not in slot_doc["flag_from"]
+
+    def test_flag_from_is_the_later_of_the_saying_and_the_first_draw(self):
+        document = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))
+        for match_id, key in EVERY_SLOT:
+            text, facts, persona, side = slot_inputs(match_id, key)
+            first = names(text, facts, persona, side)
+            entry = document["matches"][match_id]
+            slot_doc = entry["slots"][key]
+            assert set(slot_doc["flag_from"]) == set(slot_doc["names"])
+            for player, at in slot_doc["flag_from"].items():
+                after = next(
+                    n for n, segment in enumerate(slot_doc["segments"])
+                    if segment["start_char"] >= first[player]["at"]
+                )
+                drawn = min(
+                    n for event_id, n in slot_doc["draw_from"].items()
+                    if entry["records"][event_id]["player"] == player
+                )
+                assert at == max(after, drawn), (match_id, key, player)
+
+    def test_the_2022_flag_waits_for_the_segment_after_the_name(self):
+        slot_doc = json.loads(SEGMENTS_FILE.read_text(encoding="utf-8"))[
+            "matches"
+        ]["3869685"]["slots"]["storyteller_neutral"]
+        assert slot_doc["segments"][5]["said"] == "set up Di María"
+        assert slot_doc["flag_from"]["Ángel Fabián Di María Hernández"] == 6

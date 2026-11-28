@@ -284,3 +284,68 @@ def segments(
                 f"{before['said']!r} and {after['said']!r} overlap in the text"
             )
     return ordered
+
+
+#: The moves that name one player, and which of the move's fields is that
+#: player: a free name is its own `actor`, and "past X" and "on to X" name
+#: their `target`.
+_NAMING = {"name": "actor", "past": "target", "chain": "target"}
+
+
+def names(
+    text: str,
+    facts: Facts,
+    persona: Persona | None,
+    side: str | None,
+) -> dict[str, dict]:
+    """Each player the narration names, with the words it first used for that player.
+
+    `{recorded name: {"said": words, "at": offset}}`, where `offset` is where
+    those words start in `text` and `text[at:at + len(said)] == said`. Only a
+    free name, "past X" and a chain name a player here; a player named only
+    some other way, or never, has no entry. The final reaction is skipped, as
+    `segments` skips it. Like `segments`, it refuses a narration the check
+    does not pass.
+
+    A name's place is computed from the move, never searched for: a chain's
+    `at` is where the receiver's name starts, except for a long ball merged
+    into its chain, whose name starts at `chain_at`.
+    """
+    result = check(text, facts, persona=persona, side=side)
+    if not result.grounded:
+        raise NotGrounded(result.summary)
+    reader = goal_call_reader(facts, side)
+    parsed = sentences(text)
+    last = len(parsed) - 1
+    found: dict[str, dict] = {}
+    cursor = 0
+    for index, sentence in enumerate(parsed):
+        offset = text.find(sentence.text, cursor)
+        if offset < 0:
+            raise AssertionError(
+                f"sentence {sentence.number} {sentence.text!r} is not in the "
+                "stored text after the sentence before it"
+            )
+        cursor = offset + len(sentence.text)
+        moves = reader.read(sentence.text)
+        if index == last and is_a_reaction(sentence.text, moves):
+            continue
+        for move in moves:
+            field = _NAMING.get(move.kind)
+            if field is None:
+                continue
+            player = getattr(move, field)
+            if move.kind == "chain":
+                said = move.detail["receiver_said"]
+                at = move.detail.get("chain_at", move.at)
+            else:
+                said, at = move.said, move.at
+            start = offset + at
+            if text[start:start + len(said)] != said:
+                raise AssertionError(
+                    f"{said!r} is not at {start}: the text there is "
+                    f"{text[start:start + len(said)]!r}"
+                )
+            if player and player not in found:
+                found[player] = {"said": said, "at": start}
+    return found
