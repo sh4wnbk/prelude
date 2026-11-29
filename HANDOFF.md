@@ -352,7 +352,9 @@ picture's dark chalkboard.
   engine reports an earlier position as it pauses. A paused view shows
   exactly the segments started by the pause time, whatever the frame rate:
   a segment that started since the last frame is drawn as the recording
-  pauses.
+  pauses. `Prelude.playViewPausedAt(ms)` draws that same paused view for a
+  time given directly, without playing, pausing or moving the recording;
+  the browser suite uses it to stop a line at an exact point in its draw.
 - On opening, after a seek and under prefers-reduced-motion, every line of
   every segment already started is drawn in full at once. A resize, a zoom,
   the bar coming and going and the body font arriving draw the same picture
@@ -1245,15 +1247,37 @@ a stored state and init scripts.
    picture at the pause time when a segment has started since the last
    frame, and otherwise brings the growing lines up to that time. The test's
    assertion is unchanged.
+8. The third CI run, 46222771191 on `c5e65ba`, failed the same test in
+   WebKit on both matches, `2 failed, 431 passed`. The fix in item 7 held:
+   the paused view matched the pause time. The test's premise did not: on
+   the runner's WebKit the pause aimed at half way through the line landed
+   past its end, at 1.063 of its draw on 3750191 and 1.051 on 3869685, so the
+   line was full and its arrowhead shown. A real pause cannot be made to land
+   half way through a 700 ms line there. The view now takes a time directly,
+   `Prelude.playViewPausedAt(ms)`, which draws what a pause at `ms` draws
+   (the pause handler calls the same function) and leaves the recording
+   alone. The part-drawn test gives it the line's start plus half its draw
+   and keeps the assertion, 0 < grown < 1 with the arrowhead hidden, and
+   then the end of its draw, full with the arrowhead. A separate test,
+   `test_a_real_pause_shows_the_picture_at_the_pause_time`, plays and pauses
+   the recording for real and holds the line to where the pause landed,
+   clamped to none and full, with the arrowhead shown exactly when it is
+   full, and then plays on until it completes.
+
 **The evidence.** At the start, on a clean tree at `137e5c7`: `2184 passed`
-and all five gates at exit 0. At the end: `2184 passed`, all five gates at
-exit 0, and the browser suite `433 passed`. By file, from
-`pytest tests/browser --collect-only`:
+and all five gates at exit 0. At the end of the work before item 8:
+`2184 passed`, all five gates at exit 0, and the browser suite `433 passed`.
+For item 8, at the start on a clean tree at `c5e65ba`: `2184 passed` and all
+five gates at exit 0. The three bird's-eye browser files
+(`tests/browser/test_birdseye.py`, `tests/browser/test_the_play_view.py` and
+`tests/browser/test_every_fan_opens_the_play_view.py`), in Chromium and
+WebKit, `282 passed`. By file, from `pytest tests/browser --collect-only`,
+437 in all:
 
 | File | Collected |
 | ---- | --------- |
 | `tests/browser/test_birdseye.py` | 105 |
-| `tests/browser/test_every_fan_opens_the_play_view.py` | 66 |
+| `tests/browser/test_every_fan_opens_the_play_view.py` | 70 |
 | `tests/browser/test_every_screen.py` | 14 |
 | `tests/browser/test_sharing.py` | 8 |
 | `tests/browser/test_the_accessible_names.py` | 9 |
@@ -1264,11 +1288,11 @@ exit 0, and the browser suite `433 passed`. By file, from
 | `tests/browser/test_the_play_view.py` | 107 |
 | `tests/browser/test_the_player_works.py` | 12 |
 
-The new file's 66 are 33 in each engine. No tracked file changed by the run.
-CI for this commit is the CI workflow's push run on `birds-eye` for the
-commit titled "birdseye: a paused view shows every segment started by the
-pause". The two runs before it failed: 46213968637 on `a92dde1` and
-46217491543 on `4f02329`, as items 6 and 7 above record.
+The new file's 70 are 35 in each engine. No tracked file changed by the run.
+CI for item 8 is the CI workflow's push run on `birds-eye` for the commit
+titled "birdseye: the part-drawn test gives the view a time directly". The
+three runs before it failed: 46213968637 on `a92dde1`, 46217491543 on
+`4f02329` and 46222771191 on `c5e65ba`, as items 6, 7 and 8 above record.
 
 **Serving it for the phone.** From the worktree, the suite's own handler,
 which answers byte ranges as GitHub Pages does, bound to every interface on
@@ -1288,6 +1312,15 @@ Windows may ask to let Python through the firewall the first time.
 - The phone test of the drawing has not happened; Playwright's WebKit is
   still not Safari on an iPhone, and the openings in the matrix are a
   Playwright tap.
+- One local run of the three bird's-eye files, made while the unit suite's
+  gates were still running beside it, failed
+  `test_after_a_scrub_every_spoken_line_is_full_in_the_first_picture` once,
+  in Chromium on 3750191: the first picture after the scrub had a spoken
+  line not full. It then passed 16 times, alone and in the whole file, and
+  in the clean run above. Neither the test nor the seek path changed in
+  item 8. A frame that reads the new position before the seek is reported
+  could draw that picture growing rather than still; that is a guess, not
+  a finding, and it was not chased.
 - The review images in `docs/images/birdseye/` are rendered under reduced
   motion, so they show every line in full and were not drawn again.
 ## History

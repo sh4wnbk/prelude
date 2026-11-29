@@ -25,9 +25,12 @@ broken on the card; a refresh with the view open brings the card back with
 the view closed; a closed and reopened tab brings the card back for a new
 listener with the view closed and working.
 
-**The drawing.** Paused half way through its draw, a line is part drawn,
-between zero and full, and playing on completes it; after a scrub, every spoken line is full in the first picture drawn;
-at the 1986 Butcher duel, Butcher's X is above Maradona's circle.
+**The drawing.** The view paused at a time given directly, half way through
+a line's draw, shows the line part drawn, between zero and full, with no
+arrowhead. A real pause shows the picture at the pause time wherever it
+lands, and playing on completes the line. After a scrub, every spoken line
+is full in the first picture drawn. At the 1986 Butcher duel, Butcher's X
+is above Maradona's circle.
 
 The rule that "Verified from play data" waits for the frozen narration is
 `tests/browser/test_the_label_waits.py`, which this file leaves as it is.
@@ -455,12 +458,14 @@ ONE_LINE = """([mark, kind]) => {
 }"""
 
 
-@pytest.mark.parametrize("match_id", MATCHES)
-def test_a_pause_mid_way_through_a_line_leaves_it_part_drawn(card, match_id):
-    """The slot's longest line: paused half way through its draw it is
-    between zero and full with no arrowhead, and playing on completes it."""
-    page = card(match_id)
-    slot = page.evaluate(HOLD)
+#: The paused view at a time given directly, through the view's own input,
+#: with no recording involved: what a pause at exactly `ms` draws.
+PAUSED_AT = "(ms) => Prelude.playViewPausedAt(ms)"
+
+
+def longest_line(page, match_id, slot):
+    """The slot's longest line that is not a join: its mark, its kind, its
+    segment, when it starts to draw and for how long."""
     marks = page.evaluate(PLANNED, [match_id, slot])
     timing = {key: one for key, one in line_timing(match_id, slot, marks).items()
               if not key.endswith(" join")}
@@ -468,7 +473,47 @@ def test_a_pause_mid_way_through_a_line_leaves_it_part_drawn(card, match_id):
     step, begin, each = timing[key]
     assert each >= 200, (key, each)
     mark, kind = key.split(" ")
+    return mark, kind, step, begin, each
+
+
+@pytest.mark.parametrize("match_id", MATCHES)
+def test_a_pause_mid_way_through_a_line_leaves_it_part_drawn(card, match_id):
+    """The slot's longest line: the view paused at its start plus half its
+    draw, a time given directly, shows it half drawn with no arrowhead, and
+    the view paused at the end of its draw shows it full with its arrowhead.
+    The recording is not moved by either."""
+    page = card(match_id)
+    slot = page.evaluate(HOLD)
+    mark, kind, step, begin, each = longest_line(page, match_id, slot)
     # Before the segment starts, so its lines are not drawn in full at once.
+    seek(page, starts(match_id, slot)[step] - 300)
+    page.click("#playViewOpen")
+    page.wait_for_function(DRAWN_ONCE)
+    before = page.evaluate(NOW)
+    page.evaluate(PAUSED_AT, begin + each / 2)
+    line = page.evaluate(ONE_LINE, [mark, kind])
+    assert line is not None
+    assert 0 < line["grown"] < 1, line
+    assert line["grown"] == pytest.approx(0.5, abs=1e-6), line
+    assert line["length"] > 0 and line["head"] == "hidden", line
+    page.evaluate(PAUSED_AT, begin + each)
+    line = page.evaluate(ONE_LINE, [mark, kind])
+    assert line["grown"] == 1 and line["head"] == "visible", line
+    after = page.evaluate(NOW)
+    assert (after["at"], after["paused"]) == (before["at"], before["paused"]) == (
+        after["at"], True)
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("match_id", MATCHES)
+def test_a_real_pause_shows_the_picture_at_the_pause_time(card, match_id):
+    """Played and paused aiming half way through the slot's longest line,
+    wherever the pause lands: the line is drawn as far as the pause time
+    reaches into its draw, between none and all of it, and its arrowhead
+    shows exactly when it is full. Playing on past its draw completes it."""
+    page = card(match_id)
+    slot = page.evaluate(HOLD)
+    mark, kind, step, begin, each = longest_line(page, match_id, slot)
     seek(page, starts(match_id, slot)[step] - 300)
     page.click("#playViewOpen")
     page.wait_for_function(DRAWN_ONCE)
@@ -476,13 +521,11 @@ def test_a_pause_mid_way_through_a_line_leaves_it_part_drawn(card, match_id):
     at = settle(page) * 1000
     line = page.evaluate(ONE_LINE, [mark, kind])
     assert line is not None
-    # Where the line stopped follows where the recording stopped; WebKit
-    # reports a slightly earlier position as it pauses, and a line is never
-    # taken back, so it is held to a tenth either way.
-    expected_part = (at - begin) / each
-    assert 0 < line["grown"] < 1, (line, expected_part)
-    assert line["grown"] == pytest.approx(expected_part, abs=0.1)
-    assert line["length"] > 0 and line["head"] == "hidden", line
+    # WebKit reports a slightly earlier position as it pauses, and a line is
+    # never taken back, so it is held to a tenth either way.
+    expected_part = min(1.0, max(0.0, (at - begin) / each))
+    assert line["grown"] == pytest.approx(expected_part, abs=0.1), (line, at)
+    assert line["head"] == ("visible" if line["grown"] == 1 else "hidden"), line
     page.evaluate(PLAY_THEN_PAUSE_AT, begin + each + 400)
     settle(page)
     line = page.evaluate(ONE_LINE, [mark, kind])

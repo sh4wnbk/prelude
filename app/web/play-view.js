@@ -187,6 +187,21 @@
       frame = window.requestAnimationFrame(tick);
     }
 
+    // The paused view at `ms`: a segment that started since the last picture
+    // is drawn now, and otherwise the growing lines are brought up to `ms`.
+    function pausedAt(ms) {
+      if (startedAt(ms) !== started) draw(ms);
+      else view.grow(ms);
+    }
+
+    // The same, given a time directly rather than read from the recording,
+    // so a test can stop the picture at an exact point in a line's draw.
+    // It changes only the picture: the recording is not played, paused or
+    // moved, and the next frame or seek draws from the recording again.
+    Prelude.playViewPausedAt = function (ms) {
+      if (isOpen && view) pausedAt(ms);
+    };
+
     function run() {
       if (isOpen && !frame && !audio().paused) {
         frame = window.requestAnimationFrame(tick);
@@ -658,11 +673,7 @@
         // time, whatever the frame rate: a segment that started since the
         // last frame is drawn now, and otherwise a line drawing itself stops
         // where the recording stopped.
-        if (isOpen && view) {
-          var ms = nowMs();
-          if (startedAt(ms) !== started) draw(ms);
-          else view.grow(ms);
-        }
+        if (isOpen && view) pausedAt(nowMs());
         paintBar();
         stop();
         armHide();
