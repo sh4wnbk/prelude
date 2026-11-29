@@ -40,12 +40,28 @@
  * **The current step** is the latest step started that has at least one
  * mark: a step with none never becomes current. `picture(ms)` answers
  * {drawn, current}, and `picture(ms, {still: true})` draws it with no
- * pulse, for a picture shown at once rather than a step starting; `calm()`
- * takes away a pulse still growing. The current step's marks, and the flags
+ * pulse and every line of every step started by `ms` at full length, for a
+ * picture shown at once rather than a step starting. `picture(ms, {again:
+ * true})` draws the same picture again, for a resize or a zoom: no pulse,
+ * and each line at the length it has at `ms`. `calm()` takes away a pulse
+ * still growing. The current step's marks, and the flags
  * of the actors in it, are at full opacity; earlier circles, rings, bursts
  * and flags at 60%, in their own colours, and earlier lines at 40%. When the
  * current step changes, a pulse grows on the point it ends at, except in a
  * still picture and under prefers-reduced-motion.
+ *
+ * **A line draws itself.** A step's lines (its marks' joins and paths, in
+ * mark order, a mark's join before its path) grow one after another from
+ * their start to their end, each over the shorter of GROW_MS and the step's
+ * time to the next step's start shared among them, so all of them finish
+ * before the next step starts. A line's arrowhead appears when it is
+ * complete. `grow(ms)` sets every line still growing to its length at `ms`
+ * and answers whether any still is. A still picture, and every picture under
+ * prefers-reduced-motion, draws every line in full at once; a step that
+ * starts after a still picture's time grows its lines as it starts.
+ *
+ * **Circles.** A circle with an X is drawn above every plain circle, so
+ * where an actor's circle and an X lie at one spot the X shows.
  *
  * **A flag** goes above its actor's latest circle; where its box would meet
  * a drawn line, a circle, a ring, a burst, another flag, a control's box or
@@ -88,6 +104,8 @@
   var STEM_TRIES = 20;
   var SHIFTS = [0, -1, 1, -2, 2];
   var PULSE_MS = 900;
+  //: The longest a line takes to draw itself.
+  var GROW_MS = 700;
 
   function el(name, attrs) {
     var node = document.createElementNS(NS, name);
@@ -172,6 +190,58 @@
     });
     var lastCurrent = -1;
 
+    // When each line starts to draw itself and how long it takes, by mark id
+    // and part: a step's lines one after another, in mark order.
+    var timing = {};
+    steps.forEach(function (start, n) {
+      var parts = [];
+      marks.forEach(function (mark) {
+        if (mark.step !== n) return;
+        if (mark.join) parts.push(mark.id + " join");
+        if (mark.line) parts.push(mark.id + " line");
+      });
+      if (!parts.length) return;
+      var gap = n + 1 < steps.length ? steps[n + 1] - start : Infinity;
+      var each = Math.min(GROW_MS, gap / parts.length);
+      parts.forEach(function (key, k) {
+        timing[key] = { from: start + k * each, ms: each };
+      });
+    });
+    // The time of the last still picture: every step started by then is
+    // drawn in full.
+    var settled = -Infinity;
+    // The lines on the surface that have not yet reached their full length.
+    var growing = [];
+
+    function grownAt(entry, ms) {
+      if (reducedMotion() || steps[entry.step] <= settled) return 1;
+      var t = timing[entry.key];
+      if (!t || !(t.ms > 0)) return 1;
+      return Math.max(0, Math.min(1, (ms - t.from) / t.ms));
+    }
+
+    // A line drawn `f` of the way from its start to its end; its arrowhead
+    // shows only once it is complete.
+    function extend(entry, f) {
+      var x = entry.x1 + (entry.x2 - entry.x1) * f;
+      var y = entry.y1 + (entry.y2 - entry.y1) * f;
+      entry.strokes.forEach(function (one) {
+        one.setAttribute("x2", String(x));
+        one.setAttribute("y2", String(y));
+      });
+      if (entry.head) entry.head.setAttribute("visibility", f >= 1 ? "visible" : "hidden");
+      entry.g.setAttribute("data-grown", String(f));
+    }
+
+    function growTo(ms) {
+      growing = growing.filter(function (entry) {
+        var f = grownAt(entry, ms);
+        extend(entry, f);
+        return f < 1;
+      });
+      return growing.length > 0;
+    }
+
     function box() {
       var view = svg.viewBox.baseVal;
       return { x: view.x, y: view.y, w: view.width, h: view.height };
@@ -210,12 +280,18 @@
       clear(layers.pulse);
     }
 
-    // `options.still` draws the picture with no pulse and takes away any
-    // pulse still growing: a picture drawn at once, on opening or after a
-    // seek, rather than a step starting as it plays.
+    // `options.still` draws the picture with no pulse, takes away any pulse
+    // still growing and draws every line started by `ms` in full: a picture
+    // drawn at once, on opening or after a seek, rather than a step starting
+    // as it plays. `options.again` draws the same picture again with no pulse
+    // and each line at its length at `ms`.
     function picture(ms, options) {
-      var still = !!(options && options.still);
+      var again = !!(options && options.again);
+      var still = !!(options && options.still) || again;
       if (still) calm();
+      if (still && !again) settled = ms;
+      growing = [];
+      var lines = [];
       var view = box();
       var px = size();
       var u = unitsPerPixel(view, px);
@@ -294,8 +370,17 @@
         };
         var over = { x1: x1, y1: y1, x2: x2, y2: y2, stroke: g.tone, "stroke-width": width };
         if (dash) { under["stroke-dasharray"] = dash; over["stroke-dasharray"] = dash; }
-        g.node.appendChild(el("line", under));
-        g.node.appendChild(el("line", over));
+        var strokes = [el("line", under), el("line", over)];
+        strokes.forEach(function (one) { g.node.appendChild(one); });
+        return strokes;
+      }
+
+      // A line to draw itself: its strokes, its full extent and its head.
+      function grows(g, mark, part, strokes, x1, y1, x2, y2, head) {
+        lines.push({
+          g: g, key: mark.id + " " + part, step: mark.step, strokes: strokes,
+          x1: x1, y1: y1, x2: x2, y2: y2, head: head,
+        });
       }
 
       function line(mark) {
@@ -319,9 +404,10 @@
         g.setAttribute("data-tip", tipX + " " + tipY);
         var head = HEAD_LENGTH * u;
         var baseX = tipX - ux * head, baseY = tipY - uy * head;
-        stroke({ node: g, tone: mark.tone }, x1, y1, baseX, baseY, mark.line.dashed);
+        var strokes = stroke({ node: g, tone: mark.tone }, x1, y1, baseX, baseY,
+                             mark.line.dashed);
         var side = HEAD_WIDTH * u / 2;
-        g.appendChild(el("polygon", {
+        var head = g.appendChild(el("polygon", {
           points: [
             tipX + "," + tipY,
             (baseX - uy * side) + "," + (baseY + ux * side),
@@ -330,6 +416,7 @@
           fill: mark.tone, stroke: OUTLINE, "stroke-width": RIM * u,
           "stroke-linejoin": "round", "data-head": "",
         }));
+        grows(g, mark, "line", strokes, x1, y1, baseX, baseY, head);
         segments.push([x1, y1, tipX, tipY]);
       }
 
@@ -348,7 +435,8 @@
         var x2 = to[0] - ux * gap, y2 = to[1] - uy * gap;
         var g = group("paths", mark, { "data-line": "join" });
         g.setAttribute("data-tip", x2 + " " + y2);
-        stroke({ node: g, tone: mark.tone }, x1, y1, x2, y2, true);
+        grows(g, mark, "join", stroke({ node: g, tone: mark.tone }, x1, y1, x2, y2, true),
+              x1, y1, x2, y2, null);
         segments.push([x1, y1, x2, y2]);
       }
 
@@ -429,8 +517,20 @@
         if (mark.join) join(mark);
         if (mark.line) line(mark);
       });
-      ["ring", "dot", "burst"].forEach(function (kind) {
-        nodes.forEach(function (entry) { if (entry.kind === kind) node(entry); });
+      // Each line at its length at `ms`; the ones not yet full are left for
+      // `grow`. Flags are placed against the lines' full extent, so they do
+      // not move while a line draws itself.
+      lines.forEach(function (entry) {
+        var f = grownAt(entry, ms);
+        extend(entry, f);
+        if (f < 1) growing.push(entry);
+      });
+      // Rings, then plain circles, then circles with an X, then bursts.
+      ["ring", "plain", "crossed", "burst"].forEach(function (kind) {
+        nodes.forEach(function (entry) {
+          var as = entry.kind === "dot" ? (entry.crossed ? "crossed" : "plain") : entry.kind;
+          if (as === kind) node(entry);
+        });
       });
 
       // Flags: each actor at its latest drawn circle, earliest flag first.
@@ -553,7 +653,9 @@
       return { drawn: drawn.map(function (mark) { return mark.id; }), current: now };
     }
 
-    return { picture: picture, calm: calm, marks: marks, flags: flags, steps: steps };
+    return {
+      picture: picture, grow: growTo, calm: calm, marks: marks, flags: flags, steps: steps,
+    };
   }
 
   window.Prelude = window.Prelude || {};

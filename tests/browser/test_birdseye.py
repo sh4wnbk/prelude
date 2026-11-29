@@ -122,7 +122,16 @@ READ = """() => {
           pulses: document.querySelectorAll('[data-pulse]').length};
 }"""
 
+#: `DRAWN` draws a still picture, every spoken line in full, which is what a
+#: picture shown at once is; `PLAYED` draws one as a segment starts while
+#: the recording plays, which is when a pulse grows and a line starts to
+#: draw itself.
 DRAWN = """(ms) => {
+  const answer = window.__view.picture(ms, {still: true});
+  return Object.assign((%s)(), {current: answer.current, drawn: answer.drawn});
+}""" % READ
+
+PLAYED = """(ms) => {
   const answer = window.__view.picture(ms);
   return Object.assign((%s)(), {current: answer.current, drawn: answer.drawn});
 }""" % READ
@@ -664,14 +673,14 @@ def test_the_grass_covers_the_viewport_at_one_scale(mount):
 
 def test_a_pulse_marks_a_segment_starting(mount):
     page = mount("3750191", "storyteller_neutral")
-    assert page.evaluate(DRAWN, starts("3750191", "storyteller_neutral")[0])["pulses"] == 1
+    assert page.evaluate(PLAYED, starts("3750191", "storyteller_neutral")[0])["pulses"] == 1
 
 
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
 def test_no_pulse_under_reduced_motion(mount, match_id, slot):
     page = mount(match_id, slot, reduced=True)
     for start in starts(match_id, slot):
-        assert page.evaluate(DRAWN, start)["pulses"] == 0
+        assert page.evaluate(PLAYED, start)["pulses"] == 0
 
 
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
@@ -683,3 +692,4 @@ def test_no_verified_label_in_the_view(mount, match_id, slot):
         "document.getElementById('surface').textContent"
     )
     assert LABEL.lower() not in shown.lower()
+

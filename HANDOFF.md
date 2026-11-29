@@ -333,6 +333,25 @@ picture's dark chalkboard.
   flags are at 60% in their own colours, and earlier lines at 40%. When a
   segment starts, a pulse grows on the node it ends at, and there is none
   under prefers-reduced-motion.
+- Lines draw themselves, settled in Task 5: as a segment starts while the
+  recording plays, each of its lines grows from its `location` end to its
+  `end_location` end over the shorter of 700 ms and the segment's time to
+  the next segment's start shared among its lines, so they draw one after
+  another in record order (a record's join before its own line) and all of
+  them finish before the next segment starts. The last segment, with no
+  next one, gives each line 700 ms. A line's arrowhead appears when the
+  line is complete. Circles, rings, bursts and flags appear at the
+  segment's start, as before, and flags are placed against every line's
+  full length, so they do not move while a line grows. A pause stops a line
+  where it is.
+- On opening, after a seek and under prefers-reduced-motion, every line of
+  every segment already started is drawn in full at once. A resize, a zoom,
+  the bar coming and going and the body font arriving draw the same picture
+  again with each line at the length it had.
+- A duel, settled in Task 5: a circle with an X is drawn above every plain
+  circle, so where an attacker's circle and a defender's X lie at one spot,
+  as Maradona's and Butcher's do in 1986, the X shows when the attacker's
+  circle is current.
 
 The play view, settled in Task 4 on 2026-11-28:
 

@@ -17,10 +17,12 @@
  *
  * **The picture.** On opening, `picture(currentTime)` is drawn at once and
  * still, with no pulse. While the recording plays, it is drawn again as each
- * segment starts, which is when a pulse grows. A pause stops that and takes
- * away a pulse still growing; a seek draws the picture at the new time,
- * still. Under prefers-reduced-motion the renderer draws no pulse, so the
- * picture only ever jumps.
+ * segment starts, which is when a pulse grows, and every frame in between
+ * draws the segment's lines a little further, so each line draws itself
+ * from its start to its end. A pause stops that where it is and takes away
+ * a pulse still growing; a seek draws the picture at the new time, still,
+ * every spoken line in full. Under prefers-reduced-motion the renderer draws
+ * no pulse and every line in full, so the picture only ever jumps.
  *
  * **The screen.** The view asks for full screen and then for landscape, each
  * in its own try and catch, which is what an Android phone gives, and on
@@ -163,8 +165,10 @@
 
     // `data-drawn-at` on the surface is the time the picture on it was drawn
     // for, which is what a test waits on after a seek.
-    function draw(ms, still) {
-      view.picture(ms, { still: still });
+    // `how` is the renderer's: {still: true} for a picture shown at once,
+    // {again: true} for the same picture redrawn, or nothing as a step starts.
+    function draw(ms, how) {
+      view.picture(ms, how);
       started = startedAt(ms);
       surface.setAttribute("data-drawn-at", String(Math.round(ms)));
     }
@@ -173,7 +177,8 @@
       frame = 0;
       if (!isOpen || audio().paused) return;
       var ms = nowMs();
-      if (startedAt(ms) !== started) draw(ms, false);
+      if (startedAt(ms) !== started) draw(ms);
+      else view.grow(ms);
       frame = window.requestAnimationFrame(tick);
     }
 
@@ -210,7 +215,7 @@
       // loaded the picture is drawn again, still, with the widths it has.
       if (document.fonts && document.fonts.load) {
         document.fonts.load("11px 'Hanken Grotesk'").then(function () {
-          if (isOpen) draw(nowMs(), true);
+          if (isOpen) draw(nowMs(), { again: true });
         }, function () {});
       }
     }
@@ -254,7 +259,7 @@
       if (bar.hasAttribute("data-hidden") === hidden) return;
       if (hidden) bar.setAttribute("data-hidden", "");
       else bar.removeAttribute("data-hidden");
-      if (isOpen && view) draw(nowMs(), false);
+      if (isOpen && view) draw(nowMs(), { again: true });
     }
 
     function showBar() {
@@ -348,7 +353,7 @@
         });
       }
       mountOnce();
-      draw(nowMs(), true);
+      draw(nowMs(), { still: true });
       paintBar();
       showBar();
       armHide();
@@ -644,13 +649,15 @@
         run();
       });
       element.addEventListener("pause", function () {
+        // A line drawing itself stops where the recording stopped.
+        if (isOpen && view) view.grow(nowMs());
         paintBar();
         stop();
         armHide();
       });
       element.addEventListener("seeking", function () {
         if (!isOpen) return;
-        draw(nowMs(), true);
+        draw(nowMs(), { still: true });
         paintBar();
       });
       ["timeupdate", "durationchange", "ended"].forEach(function (name) {

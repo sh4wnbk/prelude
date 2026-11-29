@@ -418,7 +418,8 @@
     var mounted = sizeOf(svg);
     var lastSize = mounted.w && mounted.h ? mounted.w + "x" + mounted.h : "";
 
-    // `options` is the renderer's: {still: true} for a picture shown at once.
+    // `options` is the renderer's: {still: true} for a picture shown at once,
+    // every spoken line in full, and {again: true} for the same one redrawn.
     function picture(ms, options) {
       lastMs = ms;
       var answer = view.picture(ms, options);
@@ -433,12 +434,19 @@
       return answer;
     }
 
+    // Every line still drawing itself, at its length at `ms`.
+    function grow(ms) {
+      lastMs = ms;
+      return view.grow(ms);
+    }
+
     function redraw() {
-      if (lastMs !== null) picture(lastMs, { still: true });
+      if (lastMs !== null) picture(lastMs, { again: true });
     }
 
     // The pitch laid out again for the box as it is now, at the fit, and the
-    // last picture drawn again on it, still: a resize is not a step starting.
+    // last picture drawn again on it, with no pulse and each line at the
+    // length it had: a resize is not a step starting.
     function refit() {
       var px = sizeOf(svg);
       if (!px.w || !px.h) return;
@@ -457,7 +465,7 @@
     }
 
     return {
-      picture: picture, refit: refit, calm: view.calm, redraw: redraw,
+      picture: picture, grow: grow, refit: refit, calm: view.calm, redraw: redraw,
       zoomTo: function (k, unit, pixel) {
         var scale = ground.zoomTo(k, unit, pixel);
         redraw();
