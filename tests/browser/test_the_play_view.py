@@ -243,19 +243,24 @@ def card(engine, web_server, plan):
     contexts = []
 
     def open_card(match_id, listener="neutral", narrator=None,
-                  viewport=VIEWPORT, wait=True, fullscreen=True):
+                  viewport=VIEWPORT, wait=True, fullscreen=True, reduced=False,
+                  storage_state=None, scripts=()):
         context = engine.new_context(
             viewport=viewport, has_touch=True, is_mobile=True,
-            device_scale_factor=2,
+            device_scale_factor=2, storage_state=storage_state,
+            reduced_motion="reduce" if reduced else "no-preference",
         )
         context.add_init_script(AUDIO_SHIM)
         if not fullscreen:
             context.add_init_script(NO_FULLSCREEN)
+        for script in scripts:
+            context.add_init_script(script)
         contexts.append(context)
         page = context.new_page()
         page.errors = []
         page.on("pageerror", lambda error: page.errors.append(str(error)))
-        remember(page, web_server, match_id, listener, narrator)
+        if storage_state is None:
+            remember(page, web_server, match_id, listener, narrator)
         page.goto(web_server.url(MOMENT_CARD, match=match_id), wait_until="commit")
         if wait:
             page.wait_for_function(OPEN_OFFERED)

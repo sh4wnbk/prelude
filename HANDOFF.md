@@ -83,11 +83,13 @@ frozen narrations, one per match per listener slot (`buddy_scored`,
 each one. The words on the card and the words the voice reads are one text,
 resolved by one lookup.
 
-**The test harness** is 45 files of tests in `tests/` and nine in `tests/browser/`. The
+**The test harness** is 45 files of tests in `tests/` and eleven in `tests/browser/`. The
 unit suite is run by `pytest`, which leaves the browser suite out through
 `norecursedirs`; the browser suite is run by naming it, `pytest tests/browser`,
 and drives headless Chromium at 390 by 844 over a local server;
-`tests/browser/test_the_play_view.py` runs in headless WebKit as well.
+`tests/browser/test_the_play_view.py` and
+`tests/browser/test_every_fan_opens_the_play_view.py` run in headless WebKit
+as well.
 
 **The build** is four workflows. `ci.yml` runs on every push and pull request:
 install, Chromium and WebKit for Playwright, fetch the data, the unit
@@ -118,12 +120,15 @@ both files and turns each record a slot draws into a mark.
 `app/web/play-view.js` and `app/web/play-view.css` are the play view: a
 button on the moment card's narration player that opens the picture full
 screen, with play and pause and a scrubber that drive the card's own
-recording, and pinch zoom on the pitch. The moment card is the one screen
+recording, and pinch zoom on the pitch; each line draws itself as its
+segment is spoken. The moment card is the one screen
 that loads the three scripts, and `index.html` drops its safe-area padding
 while the view is open.
 `tests/browser/test_birdseye.py` checks the renderer and the adapter on a
 test page outside `app/web/`, `tests/browser/test_the_play_view.py` checks
-the play view on the card, and `scripts/render_birdseye.py` draws the review
+the play view on the card,
+`tests/browser/test_every_fan_opens_the_play_view.py` checks it for every
+fan and in every state, and `scripts/render_birdseye.py` draws the review
 renders in `docs/images/birdseye/`. `main` does not have any of it, so the
 deployed site and the hosted API are unchanged.
 
@@ -338,7 +343,7 @@ picture's dark chalkboard.
   `end_location` end over the shorter of 700 ms and the segment's time to
   the next segment's start shared among its lines, so they draw one after
   another in record order (a record's join before its own line) and all of
-  them finish before the next segment starts. The last segment, with no
+  them finish by the time the next segment starts. The last segment, with no
   next one, gives each line 700 ms. A line's arrowhead appears when the
   line is complete. Circles, rings, bursts and flags appear at the
   segment's start, as before, and flags are placed against every line's
@@ -360,8 +365,10 @@ The play view, settled in Task 4 on 2026-11-28:
   hidden from a reader. It ships disabled and is released by the same
   `Prelude.whenNarrationShown` step that reveals the narration and the play
   button, once `play_segments.json` has segments for the slot; it waits for
-  that file if it lands later. A slot with no segments has no button, and a
-  segments file that fails leaves it disabled.
+  that file if it lands later. A slot with no segments has no button, and,
+  settled in Task 5, neither does a card whose `play_segments.json` or
+  `segment_timings.json` fails to load: the button is hidden and the rest of
+  the card is left as it is.
 - The view is a dialog, `aria-modal`, named "Play view", over the whole
   viewport, with the rest of the page `inert` while it is open. It asks for
   full screen and then for a landscape lock on opening, and on closing it
@@ -1095,18 +1102,15 @@ Carried from Tasks 3 to 3c; none is wrong about anything drawn.
 
 ## Next first action
 
-**On the `birds-eye` branch, Task 5 is next: the browser suite for the play
-view.** Task 4, the button and the play view, and Task 4b, what the phone
-test found, are done and pushed; the record of 4b is Last task below, and
-the two review images of the view are in `docs/images/birdseye/`. Task 5 is planned and not yet built: the full matrix
-from `CLAUDE.md`'s definition of done, both matches by team_a, team_b and
-neutral by the narrator unset, Storyteller and Buddy, at 390 by 844 and 844
-by 390, in Chromium and WebKit, through first load with cleared storage, a
-slow network, a failed fetch, a refresh and a closed and reopened tab, asked
-of every frame where it matters. `tests/browser/test_the_play_view.py` holds what Task 4 asked for and
-is where that matrix goes. `main` is unchanged by the branch, so everything
+**On the `birds-eye` branch, Shawn's phone test of Task 5 is next.** Task 5,
+lines that draw themselves and the browser suite for the play view, is done
+and pushed; its record is Last task below. The first action is Shawn opening
+the view on his phone, served from this worktree as Last task gives it, and
+watching the lines draw. **Then Task 6, the merge of `birds-eye` into
+`main`, and only on Shawn's go-ahead**: nothing on the branch reaches `main`
+or the deployed site before he says so. Open items, under "For Task 6", carries
+what the merge has to do. `main` is unchanged by the branch, so everything
 that follows in this section still describes `main`.
-
 **The app is finished for the demo, it claims only what the code does, the
 build checks it, and `README.md` is now the page a judge reads.** Every
 overclaiming line is gone, every line that describes the play is held to the
@@ -1153,97 +1157,115 @@ timing is not Shawn's: it is taken once, at the end of the lab period.
 applies: open `/health` by hand and wait for the ok before testing a tool,
 recording the demo or handing the URL to a judge.
 
-## Last task: what the phone test found (Task 4b, `birds-eye`)
+## Last task: lines that draw themselves, and the browser suite (Task 5, `birds-eye`)
 
-**What Shawn asked for on 2026-11-28.** After trying the view on his phone:
-the CSS rotation and all orientation guessing out, the pitch fitted to the
-view's own box either way up with upright text; Android's full screen and
-landscape lock on opening and both undone on closing; the pitch at its true
-shape as large as fits with a thin verge and grass to the edges; the shell's
-safe-area padding dropped while the view is open; larger circles, earlier
-marks at 60% and lines at 40%, a glow on the current circle; a dashed line
-joining a player's positions where nothing else does; pinch zoom, drag and
-double tap; the play view's tests in WebKit as well as Chromium, locally
-and in CI; the review images again; and the handoff. Then, the same day:
-the 501 px breakpoint left as it is, and the shell dropping its bezel while
-the view is open, at any width, with a WebKit test at 844 by 390 without
-full screen.
+**What Shawn asked for on 2026-11-28.** Each line growing from `location`
+to `end_location` over the shorter of 700 ms and the time to the next
+segment, its arrowhead when it completes, a segment's records one after
+another in record order and finished before the next segment; everything
+already spoken in full on opening, after a scrub and under reduced motion;
+the defender's X drawn on top at a duel; then the matrix (both matches by
+team_a, team_b and neutral by the narrator unset, Storyteller and Buddy,
+each opening the view at the start, mid-narration, paused and after the
+end) in Chromium and WebKit; the states (reduced motion, a slow network, a
+failed drawing file, a refresh, a closed and reopened tab); the drawing
+tests; the docs and the handoff.
 
-**What changed.** `app/web/birdseye-football.js` lays the pitch out for its
-own box under a ResizeObserver, with the axes swapped in `place` when the
-box is taller than wide, fits the pitch and its verge, keeps a zoom on the
-view box, and gives a mark a `join`. `app/web/birdseye.js` places every
-point through `place`, sizes circles from the short side, draws joins and
-the current circles' glow, and dims earlier circles and lines by kind.
-`app/web/play-view.js` and `app/web/play-view.css` lose the rotation and
-gain the shell messages, the insets, the zoom gestures and the bar as an
-obstacle only while it shows; `body` gives up `phone-frame.css`'s
-transform while the view is open. `app/web/index.html` answers the card,
-gives up its padding and its bezel while the view is open, and reads the
-insets off a hidden box padded by them.
-`tests/browser/conftest.py` launches WebKit beside Chromium from one driver,
-`tests/browser/test_the_play_view.py` is rewritten for both engines, and
-`tests/browser/test_birdseye.py` reads lines with no arrowhead and checks
-the join, the glow and the new opacities. `.github/workflows/ci.yml`
-installs WebKit. All ten review images are drawn again.
-
-**The review images.** `scripts/render_birdseye.py` printed, for the two of
-the view:
-
-```
-play_view_3750191_storyteller_neutral_844x390.png: storyteller_neutral, playing True, drawn at 15218 ms ('Butcher' starts at 15160), 5 flags, pitch across
-play_view_3750191_storyteller_neutral_390x844.png: storyteller_neutral, playing True, drawn at 15224 ms ('Butcher' starts at 15160), 5 flags, pitch down
-```
-
-**What the work found.**
-
-1. The CSS rotation was hiding a second problem. Above 501 px wide
-   `phone-frame.css` puts a transform on `body`, and a transformed ancestor
-   holds a fixed element, so without full screen (WebKit, and an iPhone) the
-   view was laid out inside the 390 by 844 bezel at 844 by 390. `body` gives
-   that transform up while the view is open, and the test that nothing is
-   left transformed after closing compares before with after.
-2. In WebKit the ResizeObserver's first report came after a pinch and reset
-   the zoom. The adapter records the size it mounted at, so a first report
-   of the same size does nothing.
-3. A window that is full screen cannot be resized by Playwright, so the
-   resize test takes `requestFullscreen` away first, which is the iPhone's
-   case.
+**What changed.** `app/web/birdseye.js` times every line of a segment when
+it is created, grows each one in `picture` and in a new `grow(ms)`, hides
+the arrowhead until the line is complete, keeps the time of the last still
+picture so a seek draws everything spoken in full, draws the same picture
+again with `{again: true}`, and draws circles with an X after plain ones.
+`app/web/birdseye-football.js` passes `grow` on and redraws with `again`.
+`app/web/play-view.js` grows the lines every frame while playing, stops them
+on a pause, redraws for the bar and the font with `again`, and hides the
+button when `play_segments.json` or `segment_timings.json` fails.
+`tests/browser/test_every_fan_opens_the_play_view.py` is new: the matrix,
+the states and the drawing in the view, in both engines.
+`tests/browser/test_birdseye.py` draws its finished pictures still, keeps a
+`PLAYED` helper for the pulse, and gains the drawing and duel tests;
+`tests/browser/test_the_play_view.py`'s `card` fixture takes reduced motion,
+a stored state and init scripts.
 
 **Choices the spec left open.**
 
-1. The verge is 3.5 units behind each goal line, room for the goal frame,
-   and 2 beyond each touchline.
-2. A circle is 3% of the short side, 11.7 px at 390; a ring 1.7 times it and
-   the burst 2.6 times.
-3. A join needs the same player at both ends and more than 1 unit between
-   them, has no arrowhead, and is not drawn when it would not show outside
-   the two circles.
-4. Zoom goes up to 4 times; a resize and closing put it back.
-5. Item 8 asks for "the stretch" to be recorded. Item 2 keeps the pitch's
-   true shape, so it is recorded as the fit: as large as the box allows,
-   never stretched.
+1. A segment's lines share its time to the next segment equally: each takes
+   the shorter of 700 ms and that time divided by how many lines it has. The
+   last segment, with no next one, gives each 700 ms.
+2. A join is a line: it draws before its own record's line. A join too short
+   to show still has its share of the time, because the timing is set before
+   the picture's size is known.
+3. Circles, rings, bursts, flags and the pulse still appear as the segment
+   starts; only lines grow. A pause stops a line where it is, and playing on
+   continues it.
+4. The duel rule is general: every circle with an X is drawn above every
+   plain circle.
+5. "No expand button" on a failed drawing file reverses Task 4's choice to
+   leave the button disabled; Current state says so.
+6. The matrix runs each fan's four openings in order on one page, one test
+   per fan per engine. Mid-narration is a seek to 300 ms before the middle
+   segment and then playing past it; after the end is a seek to 400 ms
+   before the end and playing until the recording ends.
 
-**The evidence.** At the start, on a clean tree at `56992ab`: `2184 passed`
-and all five gates at exit 0. At the end: `2184 passed`, all five gates at exit 0, and the browser suite `348
-passed`, with `tests/browser/test_the_play_view.py` its 107: 53 in each
-engine and the bezel test in WebKit alone. No tracked file changed by the
-run. The CI run is in the
-report for this commit.
+**What the work found.**
+
+1. The renderer's new `grow(ms)` first shadowed the file's `grow(box, by)`,
+   which places flags, so every flag in the play view came back unplaced.
+   The play view's flag tests caught it, and the inner one is `growTo`.
+2. A line that ends on a circle is stopped outside it, so a line's full
+   length depends on which circles are drawn: a circle drawn later at its end
+   shortens it. The drawing tests read a line's full length at the same time
+   as its growth.
+3. When a segment's lines share all of its time, the last one completes
+   exactly as the next segment starts, so the rule holds by the time the next
+   segment starts, which is how Current state words it.
+4. WebKit reports `ended` a moment before `paused` and settles the position
+   as it pauses, so the after-the-end opening waits for both.
+5. Current state said nine files in `tests/browser/` where ten were
+   committed; it now says eleven.
+
+**The evidence.** At the start, on a clean tree at `137e5c7`: `2184 passed`
+and all five gates at exit 0. At the end: `2184 passed`, all five gates at
+exit 0, and the browser suite `433 passed`. By file, from
+`pytest tests/browser --collect-only`:
+
+| File | Collected |
+| ---- | --------- |
+| `tests/browser/test_birdseye.py` | 105 |
+| `tests/browser/test_every_fan_opens_the_play_view.py` | 66 |
+| `tests/browser/test_every_screen.py` | 14 |
+| `tests/browser/test_sharing.py` | 8 |
+| `tests/browser/test_the_accessible_names.py` | 9 |
+| `tests/browser/test_the_fan_hears_their_own.py` | 20 |
+| `tests/browser/test_the_first_load.py` | 19 |
+| `tests/browser/test_the_label_waits.py` | 10 |
+| `tests/browser/test_the_launch_screen.py` | 63 |
+| `tests/browser/test_the_play_view.py` | 107 |
+| `tests/browser/test_the_player_works.py` | 12 |
+
+The new file's 66 are 33 in each engine. No tracked file changed by the run.
+The CI run is in the report for this commit.
+
+**Serving it for the phone.** From the worktree, the suite's own handler,
+which answers byte ranges as GitHub Pages does, bound to every interface on
+port 8000:
+
+```
+.\.venv\Scripts\python.exe -c "import socketserver, pathlib, sys; sys.path.insert(0, '.'); from tests.browser import server as s; srv = s.Server.__new__(s.Server); srv.directory = pathlib.Path('app/web'); srv.plan = s.Plan(); socketserver.ThreadingTCPServer.__init__(srv, ('0.0.0.0', 8000), s.Handler); print('serving app/web on port 8000', flush=True); srv.serve_forever()"
+```
+
+The phone opens `http://<this machine's address on the network>:8000/index.html`.
+Windows may ask to let Python through the firewall the first time.
 
 **Found, not fixed.**
 
-- Every screen but the open play view still gets the desktop bezel on a
-  phone held on its side, because the 501 px breakpoint is unchanged, as
-  Shawn decided.
-- The bar covers the bottom of the pitch while it shows, as the spec has
-  it; flags keep off it and circles do not.
-- Playwright's WebKit is not Safari on an iPhone: no safe areas, no home
-  indicator, no real pinch. The pinch is tested with synthetic pointer
-  events, which is what the code listens to.
-- Headless Chromium grants full screen and refuses the landscape lock, so a
-  granted lock is still only checked on a phone.
-
+- A line that ends on a circle shortens when a later segment draws a circle
+  at its end. That was so before Task 5; growth now makes the moment visible.
+- The phone test of the drawing has not happened; Playwright's WebKit is
+  still not Safari on an iPhone, and the openings in the matrix are a
+  Playwright tap.
+- The review images in `docs/images/birdseye/` are rendered under reduced
+  motion, so they show every line in full and were not drawn again.
 ## History
 
 `docs/history/` holds every task record before the one above, unchanged.

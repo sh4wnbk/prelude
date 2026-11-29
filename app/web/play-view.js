@@ -6,8 +6,9 @@
  * the narration and offers the play button (`Prelude.whenNarrationShown`),
  * once the card has a recording and `play_segments.json` has segments for its
  * slot; it waits for the segments if they land later. A slot with no
- * segments has no button: it is hidden. A segments file that fails leaves the
- * button disabled, as the play button is left when the narration fails.
+ * segments has no button: it is hidden. So does a card whose
+ * `play_segments.json` or `segment_timings.json` fails to load: the button
+ * is hidden, and the rest of the card is left as it is.
  *
  * **One playback.** The view has no audio of its own. It is handed the card's
  * player through `Prelude.whenCardPlayer` (app/web/narration-player.js): its
@@ -120,6 +121,10 @@
       data = both;
       return both;
     });
+    // With nothing to draw there is no view to open, so no button.
+    loading.then(null, function () {
+      openBtn.hidden = true;
+    });
 
     function hasSegments() {
       var match = data && data.segments.matches[String(card.match.match_id)];
@@ -145,7 +150,7 @@
           openBtn.disabled = false;
         });
       }, function () {
-        /* No segments to draw, so the button stays as it ships: disabled. */
+        /* No segments to draw: the button is hidden above. */
       });
     });
 

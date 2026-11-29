@@ -13,6 +13,7 @@ that describes the repo now.
 
 | File | What is in it |
 | ---- | ------------- |
+| `docs/history/task_4b_what_the_phone_test_found.md` | Task 4b on `birds-eye`: the rotation taken out, the pitch fitted to its own box either way up, full screen undone on closing, the zoom, the join, the shell's padding and bezel dropped while the view is open, and the play view's tests in WebKit |
 | `docs/history/task_4_the_button_and_the_play_view.md` | Task 4 on `birds-eye`: `app/web/play-view.js`, the button, the dialog, one playback, the bar, the CSS rotation and the pitch fitted above the bar |
 | `docs/history/tasks_3_3b_and_3c_the_renderer.md` | Tasks 3, 3b and 3c on `birds-eye`: `app/web/birdseye.js`, `app/web/birdseye-football.js`, the test page and its tests, the eight renders, and the recipient drawn for a completed pass |
 | `docs/history/task_2_the_segment_timings.md` | Task 2 on `birds-eye`: `scripts/align_segments.py`, its three deviations from the spec, `app/web/segment_timings.json` and `tests/test_segment_timings.py` |
@@ -361,3 +362,20 @@ was about work that is finished and constrains nothing further.
 | The safe-area padding applied to the wrong edges in the rotated view | settled and closed: nothing is rotated, and the shell sends the insets |
 | A granted landscape lock is checked only on a phone | the archived record's Found, not fixed, where it still stands |
 | A desktop browser goes full screen too | the archived record's Found, not fixed, where it still stands |
+
+### From Task 4b, what the phone test found
+
+| Decision, rule or open item | Now lives |
+| --------------------------- | --------- |
+| The pitch fitted to its own box at its true shape, with its verge, and nothing turned | Current state, The bird's-eye view |
+| Pinch zoom, drag and double tap, with the view box what changes | Current state, The bird's-eye view |
+| The dashed join between one player's positions | Current state, The bird's-eye view |
+| Circle sizes from the short side, the glow, and earlier marks at 60% and lines at 40% | Current state, The bird's-eye view |
+| Full screen and the landscape lock undone on closing, and `body` giving up its transform | Current state, The bird's-eye view, the play view |
+| The shell drops its padding and its bezel while the view is open, and sends the insets | Current state, The bird's-eye view, the play view |
+| The 501 px breakpoint left as it is | Current state, The bird's-eye view, the play view; Shawn's decision |
+| The play view's tests in WebKit as well as Chromium | Current state, The bird's-eye view, the play view; widened by Task 5 to `tests/browser/test_every_fan_opens_the_play_view.py` |
+| The other screens keep the bezel on a phone held on its side | the archived record's Found, not fixed, where it still stands |
+| The bar covers the bottom of the pitch while it shows | the archived record's Found, not fixed, where it still stands |
+| Playwright's WebKit is not Safari on an iPhone | the archived record's Found, not fixed, where it still stands |
+| Headless Chromium refuses the landscape lock | the archived record's Found, not fixed, where it still stands |

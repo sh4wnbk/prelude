@@ -25,8 +25,13 @@ What is held, for every slot of both matches:
   circles glowing, and a dashed join from each 1986 `buddy_scored` dribble
   to the next, with none in 2022;
 * the grass covering the viewport at one scale on both axes;
-* a pulse when a segment starts except under reduced motion; no sport word in
-  the renderer and no "Verified from play data" in the view.
+* a pulse when a segment starts except under reduced motion;
+* each segment's lines drawing themselves one after another in record order,
+  half drawn half way through with no arrowhead, and all full by the time the
+  next segment starts; every spoken line full at once after a scrub and as
+  its segment starts under reduced motion;
+* at the 1986 Butcher duel, Butcher's X above Maradona's circle;
+* no sport word in the renderer and no "Verified from play data" in the view.
 """
 
 import json
@@ -693,3 +698,176 @@ def test_no_verified_label_in_the_view(mount, match_id, slot):
     )
     assert LABEL.lower() not in shown.lower()
 
+
+# --- lines that draw themselves ----------------------------------------------
+
+#: Every drawn line's rendered length, by mark id and kind, read off its own
+#: stroke, with its arrowhead's visibility and its `data-grown`.
+LENGTHS = """() => Object.fromEntries(Array.from(
+  document.querySelectorAll('[data-layer="paths"] [data-line]')).map((g) => {
+    const line = g.querySelector('line:not([data-under])');
+    const n = (k) => Number(line.getAttribute(k));
+    const head = g.querySelector('[data-head]');
+    return [g.getAttribute('data-mark') + ' ' + g.getAttribute('data-line'),
+            {length: Math.hypot(n('x2') - n('x1'), n('y2') - n('y1')),
+             step: Number(g.getAttribute('data-step')),
+             grown: Number(g.getAttribute('data-grown')),
+             head: head ? head.getAttribute('visibility') : null}];
+  }))"""
+
+GROW_MS = 700
+
+
+def line_parts(marks, step):
+    """A segment's lines in the order they draw: its marks in record order,
+    each mark's join before its own line."""
+    parts = []
+    for mark in marks:
+        if mark["step"] != step:
+            continue
+        if mark["join"]:
+            parts.append(mark["id"] + " join")
+        if mark["line"]:
+            parts.append(mark["id"] + (" actor" if mark["line"]["dashed"] else " object"))
+    return parts
+
+
+def line_timing(match_id, slot, marks):
+    """When each line starts to draw and for how long, worked out here from
+    the rule rather than read off the renderer."""
+    times = starts(match_id, slot)
+    order = {one: n for n, one in enumerate(
+        sorted(SEGMENTS["matches"][match_id]["records"],
+               key=lambda i: SEGMENTS["matches"][match_id]["records"][i]["index"]))}
+    marks = sorted(marks, key=lambda m: order[m["id"]])
+    timing = {}
+    for step, start in enumerate(times):
+        parts = line_parts(marks, step)
+        if not parts:
+            continue
+        gap = times[step + 1] - start if step + 1 < len(times) else float("inf")
+        each = min(GROW_MS, gap / len(parts))
+        for k, key in enumerate(parts):
+            timing[key] = (step, start + k * each, each)
+    return timing
+
+
+@pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
+def test_each_line_draws_itself_in_record_order_before_the_next_segment(
+    mount, match_id, slot,
+):
+    """Mid-way through a line's draw its length is between zero and full and
+    its arrowhead is not shown; the segment's lines before it are full and
+    the ones after it not started; all of them are full by the time the
+    next segment starts."""
+    page = mount(match_id, slot)
+    marks = page.evaluate("() => window.__view.marks")
+    timing = line_timing(match_id, slot, marks)
+    times = starts(match_id, slot)
+    checked = 0
+    for step in sorted({s for s, _, _ in timing.values()}):
+        # A line's full length is read at the same time: a circle drawn
+        # later at its end would stop it shorter.
+        page.evaluate("(ms) => window.__view.picture(ms, {still: true})", times[step])
+        full = page.evaluate(LENGTHS)
+        assert all(one["grown"] == 1 for one in full.values())
+        parts = [key for key, (s, _, _) in sorted(timing.items(), key=lambda kv: kv[1][1])
+                 if s == step]
+        assert sum(timing[key][2] for key in parts) <= (
+            times[step + 1] - times[step] if step + 1 < len(times) else float("inf"))
+        for k, key in enumerate(parts):
+            if key not in full:
+                continue   # a join too short to show outside its circles
+            _, begin, each = timing[key]
+            # Seek to just before the segment, then play into it.
+            page.evaluate("(ms) => window.__view.picture(ms, {still: true})", times[step] - 1)
+            page.evaluate("(ms) => window.__view.picture(ms)", times[step])
+            page.evaluate("(ms) => window.__view.grow(ms)", begin + each / 2)
+            now = page.evaluate(LENGTHS)
+            assert 0 < now[key]["length"] < full[key]["length"], key
+            assert now[key]["length"] == pytest.approx(full[key]["length"] / 2, rel=1e-6), key
+            assert now[key]["head"] in (None, "hidden"), key
+            for before in parts[:k]:
+                if before in now:
+                    assert now[before]["length"] == pytest.approx(full[before]["length"]), before
+            for after in parts[k + 1:]:
+                if after in now:
+                    assert now[after]["length"] == 0, after
+            checked += 1
+        if step + 1 < len(times):
+            page.evaluate("(ms) => window.__view.grow(ms)", times[step + 1])
+            now = page.evaluate(LENGTHS)
+            for key in parts:
+                if key in now:
+                    assert now[key]["grown"] == 1 and now[key]["head"] in (None, "visible"), key
+    assert checked
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
+def test_after_a_scrub_every_spoken_line_is_full_at_once(mount, match_id, slot):
+    page = mount(match_id, slot)
+    times = starts(match_id, slot)
+    for ms in (times[len(times) // 2], times[-1]):
+        page.evaluate("(ms) => window.__view.picture(ms, {still: true})", ms)
+        full = page.evaluate(LENGTHS)
+        # Back to the start, playing into the first segments, then a scrub.
+        page.evaluate("(ms) => window.__view.picture(ms, {still: true})", times[0] - 1)
+        page.evaluate("(ms) => window.__view.picture(ms)", times[1])
+        page.evaluate("(ms) => window.__view.picture(ms, {still: true})", ms)
+        now = page.evaluate(LENGTHS)
+        assert now
+        for key, one in now.items():
+            assert one["grown"] == 1, key
+            assert one["length"] == pytest.approx(full[key]["length"]), key
+            assert one["head"] in (None, "visible"), key
+
+
+@pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
+def test_under_reduced_motion_every_line_is_full_as_its_segment_starts(
+    mount, match_id, slot,
+):
+    page = mount(match_id, slot, reduced=True)
+    for ms in starts(match_id, slot):
+        page.evaluate("(ms) => window.__view.picture(ms)", ms)
+        now = page.evaluate(LENGTHS)
+        assert all(one["grown"] == 1 for one in now.values()), ms
+
+
+#: The mark drawn on top at a surface point, by its record id.
+ON_TOP = """([x, y]) => {
+  const svg = document.getElementById('surface');
+  const p = svg.createSVGPoint(); p.x = x; p.y = y;
+  const s = p.matrixTransform(svg.getScreenCTM());
+  const node = document.elementsFromPoint(s.x, s.y)
+    .map((el) => el.closest('[data-node="dot"]')).find(Boolean);
+  return node ? {mark: node.getAttribute('data-mark'),
+                 actor: node.getAttribute('data-actor')} : null;
+}"""
+
+
+def test_at_the_1986_butcher_duel_the_x_is_above_maradonas_circle(mount):
+    """Butcher's Dribbled Past and Maradona's next Dribble are at one spot,
+    both drawn at "Butcher". In record order Maradona's circle would cover
+    the X; a circle with an X is drawn above every plain circle."""
+    records = SEGMENTS["matches"]["3750191"]["records"]
+    by_index = {r["index"]: i for i, r in records.items()}
+    butcher, maradona = by_index[1961], by_index[1962]
+    assert (records[maradona]["type"], records[maradona]["player"]) == (
+        "Dribble", "Diego Armando Maradona")
+    slot_doc = SEGMENTS["matches"]["3750191"]["slots"]["storyteller_neutral"]
+    assert slot_doc["draw_from"][butcher] == slot_doc["draw_from"][maradona] == 4
+    page = mount("3750191", "storyteller_neutral")
+    drawn = page.evaluate(DRAWN, starts("3750191", "storyteller_neutral")[4])
+    assert drawn["current"] == 4
+    dots = {n["id"]: n for n in drawn["nodes"] if n["kind"] == "dot"}
+    x, b = dots[butcher], dots[maradona]
+    assert x["crossed"] == "true" and b["crossed"] == "false"
+    assert ((x["cx"] - b["cx"]) ** 2 + (x["cy"] - b["cy"]) ** 2) ** 0.5 < x["r"]
+    assert page.evaluate(ON_TOP, [x["cx"], x["cy"]]) == {
+        "mark": butcher, "actor": "Terry Butcher"}
+    order = page.evaluate(
+        "() => Array.from(document.querySelectorAll('[data-node=\"dot\"]'))"
+        ".map((g) => g.getAttribute('data-crossed'))"
+    )
+    assert order == sorted(order, key=lambda crossed: crossed == "true")
