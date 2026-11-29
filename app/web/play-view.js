@@ -654,8 +654,15 @@
         run();
       });
       element.addEventListener("pause", function () {
-        // A line drawing itself stops where the recording stopped.
-        if (isOpen && view) view.grow(nowMs());
+        // A paused view shows exactly the segments started by the pause
+        // time, whatever the frame rate: a segment that started since the
+        // last frame is drawn now, and otherwise a line drawing itself stops
+        // where the recording stopped.
+        if (isOpen && view) {
+          var ms = nowMs();
+          if (startedAt(ms) !== started) draw(ms);
+          else view.grow(ms);
+        }
         paintBar();
         stop();
         armHide();

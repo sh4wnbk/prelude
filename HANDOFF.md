@@ -349,7 +349,10 @@ picture's dark chalkboard.
   segment's start, as before, and flags are placed against every line's
   full length, so they do not move while a line grows. A pause stops a line
   where it is, and within one picture a line never gets shorter, even when an
-  engine reports an earlier position as it pauses.
+  engine reports an earlier position as it pauses. A paused view shows
+  exactly the segments started by the pause time, whatever the frame rate:
+  a segment that started since the last frame is drawn as the recording
+  pauses.
 - On opening, after a seek and under prefers-reduced-motion, every line of
   every segment already started is drawn in full at once. A resize, a zoom,
   the bar coming and going and the body font arriving draw the same picture
@@ -1234,7 +1237,14 @@ a stored state and init scripts.
    `ended` with it) about 100 ms later, and reports an earlier position as it
    pauses; the tests wait for a seek to finish and for the position to hold,
    and `grow` never takes back what a line has drawn.
-
+7. The second CI run failed the part-drawn test in WebKit on both matches:
+   the line was not on the surface at all. The view drew a newly started
+   segment only on an animation frame, so when play and pause both came
+   before the runner's next frame, the paused view lacked that segment. That
+   was the app's fault, not the test's: on a pause the view now draws the
+   picture at the pause time when a segment has started since the last
+   frame, and otherwise brings the growing lines up to that time. The test's
+   assertion is unchanged.
 **The evidence.** At the start, on a clean tree at `137e5c7`: `2184 passed`
 and all five gates at exit 0. At the end: `2184 passed`, all five gates at
 exit 0, and the browser suite `433 passed`. By file, from
@@ -1255,7 +1265,10 @@ exit 0, and the browser suite `433 passed`. By file, from
 | `tests/browser/test_the_player_works.py` | 12 |
 
 The new file's 66 are 33 in each engine. No tracked file changed by the run.
-The CI run is in the report for this commit.
+CI for this commit is the CI workflow's push run on `birds-eye` for the
+commit titled "birdseye: a paused view shows every segment started by the
+pause". The two runs before it failed: 46213968637 on `a92dde1` and
+46217491543 on `4f02329`, as items 6 and 7 above record.
 
 **Serving it for the phone.** From the worktree, the suite's own handler,
 which answers byte ranges as GitHub Pages does, bound to every interface on
