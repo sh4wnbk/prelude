@@ -100,7 +100,7 @@ PICTURE = """() => {
 WATCH_THE_VIEW = """() => {
   const surface = document.getElementById('playViewSurface');
   window.__seen = {grown: [], pulses: 0, pictures: []};
-  const length = (g) => { const l = g.querySelector('line:not([data-under])');
+  const length = (g) => { const l = g.querySelector('line:not([data-under]):not([data-glow])');
     const n = (k) => Number(l.getAttribute(k));
     return Math.hypot(n('x2') - n('x1'), n('y2') - n('y1')); };
   new MutationObserver((records) => {
@@ -449,7 +449,7 @@ ONE_LINE = """([mark, kind]) => {
   const g = document.querySelector('#playViewSurface [data-mark="' + mark +
                                     '"][data-line="' + kind + '"]');
   if (!g) return null;
-  const l = g.querySelector('line:not([data-under])');
+  const l = g.querySelector('line:not([data-under]):not([data-glow])');
   const n = (k) => Number(l.getAttribute(k));
   const head = g.querySelector('[data-head]');
   return {grown: Number(g.getAttribute('data-grown')),

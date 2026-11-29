@@ -31,6 +31,12 @@ What is held, for every slot of both matches:
   next segment starts; every spoken line full at once after a scrub and as
   its segment starts under reduced motion;
 * at the 1986 Butcher duel, Butcher's X above Maradona's circle;
+* for every slot at every segment start, each line 1.2% of the short side
+  wide (never under 4 px, held at 300 by 240) with round caps and its dark
+  outline, each arrowhead solid and three times the width long and wide,
+  dashed lines the same width with dashes and gaps 2.2 and 2.6 times it,
+  the current segment's lines glowing and earlier ones at 40% at the same
+  width;
 * no sport word in the renderer and no "Verified from play data" in the view.
 """
 
@@ -705,7 +711,7 @@ def test_no_verified_label_in_the_view(mount, match_id, slot):
 #: stroke, with its arrowhead's visibility and its `data-grown`.
 LENGTHS = """() => Object.fromEntries(Array.from(
   document.querySelectorAll('[data-layer="paths"] [data-line]')).map((g) => {
-    const line = g.querySelector('line:not([data-under])');
+    const line = g.querySelector('line:not([data-under]):not([data-glow])');
     const n = (k) => Number(line.getAttribute(k));
     const head = g.querySelector('[data-head]');
     return [g.getAttribute('data-mark') + ' ' + g.getAttribute('data-line'),
@@ -871,3 +877,108 @@ def test_at_the_1986_butcher_duel_the_x_is_above_maradonas_circle(mount):
         ".map((g) => g.getAttribute('data-crossed'))"
     )
     assert order == sorted(order, key=lambda crossed: crossed == "true")
+
+
+# --- the line style ----------------------------------------------------------
+
+#: The line style the renderer is held to, in screen pixels: a share of the
+#: surface's short side with a floor, the arrowhead a multiple of the width,
+#: and a dash and a gap multiples of it.
+LINE_SHARE = 0.012
+LINE_MIN = 4
+HEAD_TIMES = 3
+DASH_TIMES = (2.2, 2.6)
+
+#: Every line on the surface in screen pixels: its step, kind and opacity;
+#: each stroke's width, cap and dashes; the glow, if any; and its head's
+#: length and width, read off the polygon's points.
+LINE_STYLE = """() => {
+  const svg = document.querySelector('svg');
+  const k = svg.getScreenCTM().a;
+  const stroke = (l) => l && {
+    width: Number(l.getAttribute('stroke-width')) * k,
+    cap: l.getAttribute('stroke-linecap'),
+    stroke: l.getAttribute('stroke'),
+    dash: (l.getAttribute('stroke-dasharray') || '').split(' ').filter(Boolean)
+      .map((d) => Number(d) * k)};
+  const box = svg.getBoundingClientRect();
+  return {short: Math.min(box.width, box.height),
+    lines: Array.from(document.querySelectorAll('[data-line]')).map((g) => {
+      const head = g.querySelector('[data-head]');
+      let shape = null;
+      if (head) {
+        const p = head.getAttribute('points').split(' ').map((q) => q.split(',').map(Number));
+        const mid = [(p[1][0] + p[2][0]) / 2, (p[1][1] + p[2][1]) / 2];
+        shape = {length: Math.hypot(p[0][0] - mid[0], p[0][1] - mid[1]) * k,
+                 width: Math.hypot(p[1][0] - p[2][0], p[1][1] - p[2][1]) * k,
+                 fill: head.getAttribute('fill')};
+      }
+      return {step: Number(g.getAttribute('data-step')), kind: g.getAttribute('data-line'),
+              opacity: Number(g.getAttribute('opacity')),
+              over: stroke(g.querySelector('line:not([data-under]):not([data-glow])')),
+              under: stroke(g.querySelector('line[data-under]')),
+              glow: stroke(g.querySelector('line[data-glow]')),
+              head: shape};
+    })};
+}"""
+
+
+def expected_width(short):
+    return max(LINE_MIN, LINE_SHARE * short)
+
+
+def check_line_style(seen, current):
+    width = expected_width(seen["short"])
+    assert seen["lines"]
+    for line in seen["lines"]:
+        over, under = line["over"], line["under"]
+        assert over["width"] == pytest.approx(width, abs=0.01), line
+        # The dark outline is kept: one pixel each side of the line.
+        assert under["width"] == pytest.approx(width + 2, abs=0.01), line
+        assert over["cap"] == "round" and under["cap"] == "round", line
+        if line["kind"] in ("actor", "join"):
+            assert over["dash"] == pytest.approx(
+                [DASH_TIMES[0] * width, DASH_TIMES[1] * width], abs=0.01), line
+        else:
+            assert over["dash"] == [], line
+        if line["kind"] == "join":
+            assert line["head"] is None, line
+        else:
+            head = line["head"]
+            assert head["length"] == pytest.approx(HEAD_TIMES * width, abs=0.01), line
+            assert head["width"] == pytest.approx(HEAD_TIMES * width, abs=0.01), line
+            assert head["fill"] == over["stroke"], line
+        if line["step"] == current:
+            assert line["opacity"] == 1 and line["glow"] is not None, line
+            assert line["glow"]["width"] > width and line["glow"]["cap"] == "round", line
+        else:
+            assert line["opacity"] == 0.4 and line["glow"] is None, line
+
+
+@pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
+def test_the_lines_are_wide_round_and_the_current_ones_glow(mount, match_id, slot):
+    """At 844 by 390 a line is 1.2% of the short side wide with round caps
+    and its dark outline; an arrowhead is solid, three times the width long
+    and wide; a dashed line has the same width and dashes in proportion; the
+    current segment's lines glow, and earlier ones are at 40% at the same
+    width."""
+    page = mount(match_id, slot)
+    for ms in starts(match_id, slot):
+        drawn = page.evaluate(DRAWN, ms)
+        seen = page.evaluate(LINE_STYLE)
+        if seen["lines"]:
+            check_line_style(seen, drawn["current"])
+    assert expected_width(seen["short"]) == pytest.approx(4.68)
+    assert page.errors == []
+
+
+def test_a_line_is_never_under_4_px(mount):
+    """On a surface whose short side gives under 4 px, the line is 4 px."""
+    page = mount("3750191", "buddy_scored")
+    page.set_viewport_size({"width": 300, "height": 240})
+    page.wait_for_function("() => document.querySelector('svg').clientHeight === 240")
+    drawn = page.evaluate(DRAWN, starts("3750191", "buddy_scored")[-1])
+    seen = page.evaluate(LINE_STYLE)
+    assert seen["short"] == 240 and LINE_SHARE * 240 < LINE_MIN
+    check_line_style(seen, drawn["current"])
+    assert page.errors == []

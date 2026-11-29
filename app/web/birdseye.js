@@ -33,9 +33,12 @@
  * Sizes are screen pixels, turned into the surface's units each time a
  * picture is drawn. The circles are sized from the surface's short side, and
  * never smaller than 10 px in radius; rings, bursts and pulses follow them.
- * Every line, ring and circle has a thin dark outline. A line that ends on a
- * drawn circle or ring stops at its radius plus 4px, so the arrowhead sits
- * outside it.
+ * A line is 1.2% of the short side wide (4.68 px at 390), and never under
+ * 4 px, with round caps; its arrowhead is solid, three times its width long
+ * and wide; a dashed line has the same width, and its dashes and gaps are
+ * multiples of it. Every line, ring and circle has a thin dark outline. A
+ * line that ends on a drawn circle or ring stops at its radius plus 4px, so
+ * the arrowhead sits outside it.
  *
  * **The current step** is the latest step started that has at least one
  * mark: a step with none never becomes current. `picture(ms)` answers
@@ -45,8 +48,9 @@
  * true})` draws the same picture again, for a resize or a zoom: no pulse,
  * and each line at the length it has at `ms`. `calm()` takes away a pulse
  * still growing. The current step's marks, and the flags
- * of the actors in it, are at full opacity; earlier circles, rings, bursts
- * and flags at 60%, in their own colours, and earlier lines at 40%. When the
+ * of the actors in it, are at full opacity, and its lines glow; earlier
+ * circles, rings, bursts and flags at 60%, in their own colours, and earlier
+ * lines at 40%, at the same width. When the
  * current step changes, a pulse grows on the point it ends at, except in a
  * still picture and under prefers-reduced-motion.
  *
@@ -85,10 +89,22 @@
   var made = 0;
 
   // In screen pixels.
-  var LINE = 2;
+  //: A line's width is this share of the surface's short side, and never
+  //: less than LINE_MIN; its arrowhead is HEAD_TIMES its width long and
+  //: wide, and a dashed line's dashes and gaps are these multiples of it
+  //: (with round caps a dash shows one width longer and a gap one shorter).
+  var LINE_SHARE = 0.012;
+  var LINE_MIN = 4;
+  var HEAD_TIMES = 3;
+  var DASH_TIMES = 2.2;
+  var GAP_TIMES = 2.6;
+  //: The current step's lines glow: a copy this many times the line's
+  //: width, at this opacity, blurred behind it.
+  var LINE_GLOW_TIMES = 2;
+  var LINE_GLOW_OPACITY = 0.6;
+  //: Rings and the pulse.
+  var RING_LINE = 2;
   var RIM = 1;
-  var HEAD_LENGTH = 8;
-  var HEAD_WIDTH = 7;
   var CLEARANCE = 4;
   //: A circle's radius is this share of the surface's short side, and never
   //: less than DOT_MIN; a ring and a burst are these multiples of it.
@@ -182,6 +198,13 @@
     var blur = el("feGaussianBlur", { stdDeviation: 1 });
     glow.appendChild(blur);
     defs.appendChild(glow);
+    // The lines' glow is measured in the surface's own units over the whole
+    // view, because a level line's own box has no height and a filter
+    // measured against it would not draw.
+    var lineGlow = el("filter", { id: prefix + "lineglow", filterUnits: "userSpaceOnUse" });
+    var lineBlur = el("feGaussianBlur", { stdDeviation: 1 });
+    lineGlow.appendChild(lineBlur);
+    defs.appendChild(lineGlow);
     svg.appendChild(defs);
 
     var layers = {};
@@ -229,6 +252,9 @@
       entry.strokes.forEach(function (one) {
         one.setAttribute("x2", String(x));
         one.setAttribute("y2", String(y));
+        // A round cap on a line of no length is a dot, so a line not yet
+        // started shows nothing.
+        one.setAttribute("visibility", f > 0 ? "visible" : "hidden");
       });
       if (entry.head) entry.head.setAttribute("visibility", f >= 1 ? "visible" : "hidden");
       entry.g.setAttribute("data-grown", String(f));
@@ -304,6 +330,12 @@
       var now = current(ms);
       ["paths", "nodes", "flags"].forEach(function (name) { clear(layers[name]); });
       blur.setAttribute("stdDeviation", String(GLOW * u));
+      lineBlur.setAttribute("stdDeviation", String(GLOW * u));
+      lineGlow.setAttribute("x", String(view.x));
+      lineGlow.setAttribute("y", String(view.y));
+      lineGlow.setAttribute("width", String(view.w));
+      lineGlow.setAttribute("height", String(view.h));
+      var linePx = Math.max(LINE_MIN, LINE_SHARE * Math.min(px.w || 390, px.h || 390));
 
       var drawn = marks.filter(function (mark) { return steps[mark.step] <= ms; });
 
@@ -365,16 +397,25 @@
         return found;
       }
 
-      function stroke(g, x1, y1, x2, y2, dashed) {
-        var width = LINE * u;
-        var dash = dashed ? (5 * u) + " " + (3.5 * u) : null;
-        var under = {
-          x1: x1, y1: y1, x2: x2, y2: y2, stroke: OUTLINE,
-          "stroke-width": width + 2 * RIM * u, "data-under": "",
-        };
-        var over = { x1: x1, y1: y1, x2: x2, y2: y2, stroke: g.tone, "stroke-width": width };
+      // A line's strokes: in the current step a glow behind it, then the
+      // dark outline, then the line itself, all with round caps.
+      function stroke(g, x1, y1, x2, y2, dashed, step) {
+        var width = linePx * u;
+        var dash = dashed ? (DASH_TIMES * width) + " " + (GAP_TIMES * width) : null;
+        var ends = { x1: x1, y1: y1, x2: x2, y2: y2, "stroke-linecap": "round" };
+        var under = Object.assign({}, ends, {
+          stroke: OUTLINE, "stroke-width": width + 2 * RIM * u, "data-under": "",
+        });
+        var over = Object.assign({}, ends, { stroke: g.tone, "stroke-width": width });
         if (dash) { under["stroke-dasharray"] = dash; over["stroke-dasharray"] = dash; }
         var strokes = [el("line", under), el("line", over)];
+        if (step === now) {
+          strokes.unshift(el("line", Object.assign({}, ends, {
+            stroke: g.tone, "stroke-width": width * LINE_GLOW_TIMES,
+            "stroke-opacity": LINE_GLOW_OPACITY,
+            filter: "url(#" + prefix + "lineglow)", "data-glow": "",
+          })));
+        }
         strokes.forEach(function (one) { g.node.appendChild(one); });
         return strokes;
       }
@@ -406,11 +447,11 @@
         var ux = dx / length, uy = dy / length;
         var tipX = x2 - ux * stop, tipY = y2 - uy * stop;
         g.setAttribute("data-tip", tipX + " " + tipY);
-        var head = HEAD_LENGTH * u;
+        var head = HEAD_TIMES * linePx * u;
         var baseX = tipX - ux * head, baseY = tipY - uy * head;
         var strokes = stroke({ node: g, tone: mark.tone }, x1, y1, baseX, baseY,
-                             mark.line.dashed);
-        var side = HEAD_WIDTH * u / 2;
+                             mark.line.dashed, mark.step);
+        var side = HEAD_TIMES * linePx * u / 2;
         var head = g.appendChild(el("polygon", {
           points: [
             tipX + "," + tipY,
@@ -421,7 +462,11 @@
           "stroke-linejoin": "round", "data-head": "",
         }));
         grows(g, mark, "line", strokes, x1, y1, baseX, baseY, head);
+        // What the flags keep off: the start to the tip, and the stroke as
+        // drawn, which runs past the start when the line is shorter than
+        // its stop and its head.
         segments.push([x1, y1, tipX, tipY]);
+        segments.push([x1, y1, baseX, baseY]);
       }
 
       // The join: from where the actor was last drawn to this mark's circle,
@@ -439,7 +484,8 @@
         var x2 = to[0] - ux * gap, y2 = to[1] - uy * gap;
         var g = group("paths", mark, { "data-line": "join" });
         g.setAttribute("data-tip", x2 + " " + y2);
-        grows(g, mark, "join", stroke({ node: g, tone: mark.tone }, x1, y1, x2, y2, true),
+        grows(g, mark, "join", stroke({ node: g, tone: mark.tone }, x1, y1, x2, y2, true,
+                                      mark.step),
               x1, y1, x2, y2, null);
         segments.push([x1, y1, x2, y2]);
       }
@@ -482,11 +528,11 @@
           var rr = radius.ring * u;
           g.appendChild(el("circle", {
             cx: x, cy: y, r: rr, fill: "none", stroke: OUTLINE,
-            "stroke-width": (LINE + 2 * RIM) * u,
+            "stroke-width": (RING_LINE + 2 * RIM) * u,
           }));
           g.appendChild(el("circle", {
             cx: x, cy: y, r: rr, fill: "none", stroke: entry.tone,
-            "stroke-width": LINE * u,
+            "stroke-width": RING_LINE * u,
           }));
         } else {
           var big = radius.burst * u;
@@ -556,7 +602,7 @@
           w: 2 * entry.r, h: 2 * entry.r,
         };
       });
-      var reach = (Math.max(HEAD_WIDTH, LINE + 2 * RIM) / 2 + 1) * u;
+      var reach = (Math.max(HEAD_TIMES * linePx, linePx + 2 * RIM) / 2 + 1) * u;
       // The controls' boxes, turned from screen pixels into surface units.
       var covered = keepOut().map(function (one) {
         return { x: view.x + one.x * u, y: view.y + one.y * u, w: one.w * u, h: one.h * u };
@@ -637,7 +683,7 @@
         var r0 = radius.ring * u;
         var ring = el("circle", {
           cx: spot[0], cy: spot[1], r: r0, fill: "none", stroke: last.tone,
-          "stroke-width": LINE * u, "data-pulse": "",
+          "stroke-width": RING_LINE * u, "data-pulse": "",
         });
         ring.appendChild(el("animate", {
           attributeName: "r", from: r0, to: r0 + radius.dot * 2.8 * u,

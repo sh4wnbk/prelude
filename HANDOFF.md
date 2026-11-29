@@ -315,6 +315,19 @@ picture's dark chalkboard.
   the surface's units each time a picture is drawn. A circle's radius is 3%
   of the view's short side and never less than 10 px; a ring is 1.7 times
   it and the burst 2.6 times.
+- Line style, settled in Task 5b after a reference GIF Shawn shared: a line
+  is 1.2% of the view's short side wide (4.68 px at 390) and never under
+  4 px, with round caps and the dark outline kept, one pixel each side. Its
+  arrowhead is a solid filled triangle three times the line's width long
+  and wide. A dashed line (an actor path or a join) has the same width, and
+  its dashes and gaps are 2.2 and 2.6 times the width, which round caps show
+  as about 3.2 and 1.6. The current segment's lines glow: a copy twice the
+  width at 60% opacity, blurred behind the line and growing with it, under
+  a filter measured over the whole view because a level line's own box has
+  no height. Earlier lines are at 40% at the same width. A line not yet
+  started is hidden, because a round cap on a line of no length is a dot.
+  How lines grow is unchanged. Flags keep off a line's stroke as drawn as
+  well as from its start to its tip.
 - Flags: one per player the narration names, showing the words it used, on
   a dark pill with a 1px border tinted by side and a 1px faint stem, at the
   player's most recently drawn circle, from the segment `flag_from` gives. A
@@ -334,8 +347,9 @@ picture's dark chalkboard.
 - The current segment is the latest one started that draws at least one
   record; a segment that draws none never becomes current, so the finished
   picture is current at the Shot. It is drawn at full opacity with its
-  players' flags, and its circles glow. Earlier circles, rings, bursts and
-  flags are at 60% in their own colours, and earlier lines at 40%. When a
+  players' flags, and its circles and lines glow. Earlier circles, rings,
+  bursts and flags are at 60% in their own colours, and earlier lines at
+  40% at the same width. When a
   segment starts, a pulse grows on the node it ends at, and there is none
   under prefers-reduced-motion.
 - Lines draw themselves, settled in Task 5: as a segment starts while the
@@ -375,8 +389,13 @@ The play view, settled in Task 4 on 2026-11-28:
   settled in Task 5, neither does a card whose `play_segments.json` or
   `segment_timings.json` fails to load: the button is hidden and the rest of
   the card is left as it is.
-- The view is a dialog, `aria-modal`, named "Play view", over the whole
-  viewport, with the rest of the page `inert` while it is open. It asks for
+- The view is a dialog, `aria-modal`, named "Play view", with the rest of
+  the page `inert` while it is open. Its box, settled in Task 5b, is the
+  visible part of the screen, the visual viewport: set from
+  `window.visualViewport` on opening and again on its `resize` and `scroll`,
+  so a browser's toolbars never cover the pitch, the bar or the close
+  button. Without a visual viewport the stylesheet's `100svh` then `100dvh`
+  stand in. Closing takes the box away. It asks for
   full screen and then for a landscape lock on opening, and on closing it
   unlocks the orientation and leaves full screen, each in its own try and
   catch. Leaving full screen from outside closes the view. While it is open,
@@ -384,8 +403,11 @@ The play view, settled in Task 4 on 2026-11-28:
   which would otherwise hold the view inside the bezel.
 - The shell, settled in Task 4b: opening posts `prelude:play-view` to
   `index.html`, which drops the frame's safe-area padding and, at any width,
-  its bezel: the frame takes the whole viewport, so a phone on its side,
-  past the 501 px breakpoint, gets the whole screen for the picture. The
+  its bezel: the frame takes the visible part of the screen, so a phone on
+  its side, past the 501 px breakpoint, gets the whole of it for the
+  picture. Settled in Task 5b, that is the shell's visual viewport, kept so
+  as it changes, with `100svh` then `100dvh` standing in without it, because
+  the card's own visual viewport is only ever the frame. The
   breakpoint itself is unchanged. The shell answers with the insets, read
   off a hidden box padded by `--safe-*`, since inside the bezel the frame's
   own padding is 0; the view keeps the close button and the bar's controls
@@ -405,7 +427,15 @@ The play view, settled in Task 4 on 2026-11-28:
   `:focus-visible`, so a finger's tap does not hold it up. The collapse icon
   in the top corner is named "Close the play view"; Escape closes too, and
   closing gives focus back to the expand button with the recording still
-  playing. While an element is full screen Chromium holds the rest of the
+  playing. Settled in Task 5b, the collapse icon never hides, not with the
+  bar and not while playing: it sits inside the safe-area insets in both
+  orientations, a 44 by 44 px target on a solid dark disc (`#101319`).
+- Back, settled in Task 5b: opening pushes one history entry, so the back
+  gesture, which on an iPhone with no full screen would leave the card,
+  closes the view instead, with the recording left playing or paused as it
+  was. Closing any other way (the collapse icon, Escape, leaving full
+  screen) takes that entry away with `history.back()`, so a later back does
+  not open the view. While an element is full screen Chromium holds the rest of the
   page out of reach, so the focus is given back again once full screen has
   been left.
 - The listener's amber is the fan's own answer, `team_a` as the home team
@@ -1108,11 +1138,14 @@ Carried from Tasks 3 to 3c; none is wrong about anything drawn.
 
 ## Next first action
 
-**On the `birds-eye` branch, Shawn's phone test of Task 5 is next.** Task 5,
-lines that draw themselves and the browser suite for the play view, is done
-and pushed; its record is Last task below. The first action is Shawn opening
-the view on his phone, served from this worktree as Last task gives it, and
-watching the lines draw. **Then Task 6, the merge of `birds-eye` into
+**On the `birds-eye` branch, Shawn's third phone test is next.** Task 5,
+lines that draw themselves and the browser suite for the play view, and
+Task 5b, what the second phone test found (the view fitted to the visible
+screen, a close button that never hides, back to close, and the new line
+style), are done and pushed; their record is Last task below. The first
+action is Shawn opening the view on his phone, served from this worktree
+as Last task gives it, with the browser's toolbars showing, and trying the
+close button and the back gesture. **Then Task 6, the merge of `birds-eye` into
 `main`, and only on Shawn's go-ahead**: nothing on the branch reaches `main`
 or the deployed site before he says so. Open items, under "For Task 6", carries
 what the merge has to do. `main` is unchanged by the branch, so everything
@@ -1163,7 +1196,7 @@ timing is not Shawn's: it is taken once, at the end of the lab period.
 applies: open `/health` by hand and wait for the ok before testing a tool,
 recording the demo or handing the URL to a judge.
 
-## Last task: lines that draw themselves, and the browser suite (Task 5, `birds-eye`)
+## Last task: lines that draw themselves, the browser suite, and the second phone test (Tasks 5 and 5b, `birds-eye`)
 
 **What Shawn asked for on 2026-11-28.** Each line growing from `location`
 to `end_location` over the shorter of 700 ms and the time to the next
@@ -1264,6 +1297,58 @@ a stored state and init scripts.
    clamped to none and full, with the arrowhead shown exactly when it is
    full, and then plays on until it completes.
 
+**Task 5b: what the second phone test found, asked for on 2026-11-29.**
+Fit the view to the visible screen, the visual viewport, with dvh and svh
+as fallback, so browser toolbars never push it off screen; a close button
+that never hides, inside the insets in both orientations, with a 44 by
+44 px target on a solid dark background; back to close, with one history
+entry pushed on opening and taken away by any other close; and the line
+style after a reference GIF Shawn shared, with the growth left as it is.
+
+**What changed in Task 5b.** `app/web/play-view.js` sets the view's box
+from `window.visualViewport` on opening and on its `resize` and `scroll`,
+and clears it on closing; it pushes `{preludePlayView: true}` on opening,
+closes on a `popstate` that leaves it, and calls `history.back()` when
+closed any other way. `app/web/play-view.css` gives the view `100svh` then
+`100dvh` in place of `inset: 0`, and the close button a solid `#101319`
+background above the rest. `app/web/index.html` does the same for the
+frame while the view is open, from its own visual viewport.
+`app/web/birdseye.js` sizes lines from the short side, adds round caps, the
+larger solid head, proportional dashes and the glow on the current
+segment's lines, hides a line not yet started, and keeps flags off a line's
+stroke as drawn. The ten review renders in `docs/images/birdseye/` are drawn
+again by `scripts/render_birdseye.py` with the new lines. Current state
+carries each rule.
+
+**Choices Task 5b left open.**
+
+1. The width's share is 1.2% exactly, so 4.68 px at 390 rather than 5; the
+   floor of 4 px applies below a short side of 334 px.
+2. Dashes 2.2 and gaps 2.6 times the width, because a round cap adds half
+   a width at each end of a dash: what shows is about 3.2 and 1.6.
+3. The glow is a copy twice the width at 60% opacity under the blur the
+   circles already use, and it grows with its line.
+4. Rings and the pulse keep their 2 px stroke; the spec named lines.
+5. The shell fits its frame to its own visual viewport as well as the card
+   fitting the view to its own, because inside the shell the card's visual
+   viewport is only ever the frame.
+6. Closing by Escape and by leaving full screen take the history entry away
+   as the button does.
+
+**What Task 5b found.**
+
+1. Thicker lines broke `test_no_flag_meets_a_line_a_node_or_a_flag` on 1986
+   `storyteller_neutral` at "Butcher": a line shorter than its stop and its
+   head runs backwards past its start, and flags kept off only the start to
+   the tip. Flags now keep off the stroke as drawn too. The folded line
+   itself is listed below.
+2. In headless Chromium and WebKit the visual viewport is the window, so the
+   plain check at 414 by 715 passes on the old code as well. The test that
+   fails on the old code, and passes now, stubs a visual viewport 715 tall
+   in a window 896 tall; the shell has its own such test. Run against the
+   committed view and shell, 16 of the 18 new view and shell tests failed;
+   the 2 that passed are that plain check, in each engine.
+
 **The evidence.** At the start, on a clean tree at `137e5c7`: `2184 passed`
 and all five gates at exit 0. At the end of the work before item 8:
 `2184 passed`, all five gates at exit 0, and the browser suite `433 passed`.
@@ -1294,6 +1379,32 @@ titled "birdseye: the part-drawn test gives the view a time directly". The
 three runs before it failed: 46213968637 on `a92dde1`, 46217491543 on
 `4f02329` and 46222771191 on `c5e65ba`, as items 6, 7 and 8 above record.
 
+For Task 5b, at the start on a clean tree at `0fc9b01`: `2184 passed` and
+all five gates at exit 0. At the end: `2184 passed`, all five gates at exit
+0, and the browser suite `462 passed`. By file, from
+`pytest tests/browser --collect-only`, 462 in all:
+
+| File | Collected |
+| ---- | --------- |
+| `tests/browser/test_birdseye.py` | 112 |
+| `tests/browser/test_every_fan_opens_the_play_view.py` | 70 |
+| `tests/browser/test_every_screen.py` | 14 |
+| `tests/browser/test_sharing.py` | 8 |
+| `tests/browser/test_the_accessible_names.py` | 9 |
+| `tests/browser/test_the_fan_hears_their_own.py` | 20 |
+| `tests/browser/test_the_first_load.py` | 19 |
+| `tests/browser/test_the_label_waits.py` | 10 |
+| `tests/browser/test_the_launch_screen.py` | 63 |
+| `tests/browser/test_the_play_view.py` | 125 |
+| `tests/browser/test_the_player_works.py` | 12 |
+
+`tests/browser/test_birdseye.py` gains 7 (the style for each of the six
+slots, and the 4 px floor), in Chromium only like the rest of that file;
+`tests/browser/test_the_play_view.py` gains 18, 9 in each engine. No
+tracked file changed by the run. CI for Task 5b is the CI workflow's push
+run on `birds-eye` for the commit titled "birdseye: the view fits the
+visible screen, back closes it, and the lines are wider".
+
 **Serving it for the phone.** From the worktree, the suite's own handler,
 which answers byte ranges as GitHub Pages does, bound to every interface on
 port 8000:
@@ -1322,7 +1433,21 @@ Windows may ask to let Python through the firewall the first time.
   could draw that picture growing rather than still; that is a guess, not
   a finding, and it was not chased.
 - The review images in `docs/images/birdseye/` are rendered under reduced
-  motion, so they show every line in full and were not drawn again.
+  motion, so they show every line in full; Task 5b drew them again with the
+  new line style.
+- A line shorter than its stop and its arrowhead (a short line onto a
+  circle) puts its tip behind its start, so its stroke runs backwards past
+  the start and the head points at the target from the far side; it shows
+  near Beardsley in the 1986 `storyteller_neutral` renders. It was so
+  before Task 5b; the larger head makes it plainer. Flags now keep off it.
+- Headless WebKit is not Safari with toolbars: the toolbar case is held
+  with a stubbed visual viewport, and the third phone test is what shows it
+  on an iPhone.
+- A refresh with the view open leaves its history entry behind; the view
+  comes back closed, and one back after the refresh changes nothing a fan
+  can see.
+- The glow is held as present on the current segment's lines and absent on
+  earlier ones, and wider than the line; how soft it looks is not tested.
 ## History
 
 `docs/history/` holds every task record before the one above, unchanged.

@@ -225,16 +225,21 @@
      own controls inside them; the script below sends it the numbers. At any
      width it also gives up the bezel: the frame takes the whole viewport, so
      a phone on its side, which is past the breakpoint above, gets the whole
-     screen for the picture. Closing takes the attribute away, and with it
-     all of this. */
+     screen for the picture. The whole screen is the visible part of it: the
+     script below sets the frame's box from the visual viewport, so a
+     browser's toolbars never cover the view, and svh then dvh stand in
+     without it. Closing takes the attribute away, and with it all of this. */
   #frame[data-play-view] { padding: 0; }
   html[data-play-view], html[data-play-view] body { overflow: hidden; }
   html[data-play-view] body { display: block; padding: 0; min-height: 0; }
   html[data-play-view] #frame {
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
     width: 100%;
     height: 100%;
+    height: 100svh;
+    height: 100dvh;
     box-sizing: border-box;
     padding: 0;
     border: 0;
@@ -452,13 +457,26 @@
    * the view can keep its buttons and bar inside them; closed, the bezel and
    * the padding come back. The insets are read off #insets, which is padded
    * by them at every width; inside the bezel the frame's own padding is 0.
-   * Only a message from this origin and from the frame's own window is
-   * heard. */
+   * While the view is open the frame's box is the visual viewport, kept so
+   * as it changes. Only a message from this origin and from the frame's own
+   * window is heard. */
   (function () {
     var frame = document.getElementById('frame');
     var screen = document.getElementById('screen');
     var probe = document.getElementById('insets');
     if (!frame || !screen || !probe) return;
+    var seen = window.visualViewport;
+    function fit() {
+      if (!seen || !frame.hasAttribute('data-play-view')) return;
+      frame.style.top = seen.offsetTop + 'px';
+      frame.style.left = seen.offsetLeft + 'px';
+      frame.style.width = seen.width + 'px';
+      frame.style.height = seen.height + 'px';
+    }
+    if (seen) {
+      seen.addEventListener('resize', fit);
+      seen.addEventListener('scroll', fit);
+    }
     window.addEventListener('message', function (e) {
       if (e.origin !== window.location.origin || !e.data ||
           e.data.type !== 'prelude:play-view' || e.source !== screen.contentWindow) {
@@ -467,6 +485,9 @@
       if (!e.data.open) {
         frame.removeAttribute('data-play-view');
         document.documentElement.removeAttribute('data-play-view');
+        ['top', 'left', 'width', 'height'].forEach(function (side) {
+          frame.style.removeProperty(side);
+        });
         return;
       }
       var style = window.getComputedStyle(probe);
@@ -479,6 +500,7 @@
       };
       frame.setAttribute('data-play-view', '');
       document.documentElement.setAttribute('data-play-view', '');
+      fit();
       e.source.postMessage(insets, window.location.origin);
     });
   })();

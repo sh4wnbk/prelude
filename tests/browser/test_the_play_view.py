@@ -31,7 +31,18 @@ lock, which is the iPhone's case. What is held:
 * the flags use the body font, and for all six slots at both sizes no flag
   meets a line, a node, another flag, the bar or the close button at any
   segment start; every drawn line has a length and a visible stroke;
-* no "Verified from play data" anywhere in the view.
+* no "Verified from play data" anywhere in the view;
+* the view's box is the visible part of the screen: at 414 by 715 the
+  pitch's outline, the bar, the scrubber and the close button are inside the
+  viewport, and with a visual viewport 715 tall in a window 896 tall (the
+  browser's toolbars) the view, and in the shell the frame, are 715 tall,
+  and the view follows it as it changes;
+* with 47 px insets, upright and on its side, the close button is inside
+  them, 44 by 44 px on a solid dark disc, and still there and tappable 3 s
+  into playback after the bar has hidden;
+* back closes the view with the recording playing on, and closing by the
+  button or by Escape takes the view's history entry away, so a later back
+  does not open it.
 """
 
 import json
@@ -812,3 +823,248 @@ def test_no_verified_label_in_the_view(card, viewport):
         ".map((e) => e.getAttribute('aria-label')).join(' '); }"
     )
     assert LABEL.lower() not in shown.lower()
+
+
+# --- the visible screen, the close button and back ---------------------------
+
+#: An iPhone with the browser's toolbars showing: what is left of the screen.
+WITH_TOOLBARS = {"width": 414, "height": 715}
+
+#: The boxes a fan must be able to see, in the page's pixels: the pitch's
+#: outline, the bar, the scrubber and the close button, and the view's box.
+VISIBLE_PARTS = """() => {
+  const box = (el) => { const b = el.getBoundingClientRect();
+    return {left: b.left, top: b.top, right: b.right, bottom: b.bottom,
+            w: b.width, h: b.height}; };
+  return {
+    pitch: box(document.querySelector('#playViewSurface [data-pitch]')),
+    bar: box(document.getElementById('playViewBar')),
+    scrubber: box(document.getElementById('playViewTrack')),
+    close: box(document.getElementById('playViewClose')),
+    view: box(document.getElementById('playView')),
+  };
+}"""
+
+
+def shorter_visual_viewport(height):
+    """A visual viewport shorter than the window, which is what a browser's
+    toolbars make: the page is told the visible part is `height` tall, and
+    `window.__seen.set(h)` changes it as a toolbar would."""
+    return """(() => {
+  const seen = new EventTarget();
+  let h = %d;
+  Object.defineProperty(seen, 'width', {get: () => innerWidth});
+  Object.defineProperty(seen, 'height', {get: () => h});
+  for (const k of ['offsetTop', 'offsetLeft', 'pageTop', 'pageLeft']) {
+    Object.defineProperty(seen, k, {get: () => 0});
+  }
+  Object.defineProperty(seen, 'scale', {get: () => 1});
+  seen.set = (next) => { h = next; seen.dispatchEvent(new Event('resize')); };
+  Object.defineProperty(window, 'visualViewport', {get: () => seen, configurable: true});
+  window.__seen = seen;
+})();""" % height
+
+
+def inside(part, width, height, margin=0):
+    return (part["left"] >= margin - 0.5 and part["top"] >= margin - 0.5
+            and part["right"] <= width - margin + 0.5
+            and part["bottom"] <= height - margin + 0.5)
+
+
+def check_all_visible(page, width, height):
+    parts = page.evaluate(VISIBLE_PARTS)
+    for name in ("pitch", "bar", "scrubber", "close"):
+        assert inside(parts[name], width, height), (name, parts)
+    assert parts["scrubber"]["w"] > 0
+    return parts
+
+
+def test_the_view_fits_an_iphone_screen_with_its_toolbars(card):
+    """At 414 by 715 with no full screen: the pitch's outline, the bar, the
+    scrubber's end and the close button lie wholly inside the viewport."""
+    page = card("3750191", viewport=WITH_TOOLBARS, fullscreen=False)
+    opened(page)
+    parts = check_all_visible(page, WITH_TOOLBARS["width"], WITH_TOOLBARS["height"])
+    assert (parts["view"]["w"], parts["view"]["h"]) == (414, 715)
+    assert page.errors == []
+
+
+def test_the_view_is_the_visual_viewport_not_the_window(card):
+    """A window 414 by 896 whose visible part is 715 tall, as when toolbars
+    cover the rest: the view is 715 tall and everything is inside it; when
+    the visible part changes, the view follows it; closing leaves no box
+    set on the view."""
+    page = card("3750191", viewport={"width": 414, "height": 896}, fullscreen=False,
+                scripts=(shorter_visual_viewport(715),))
+    opened(page)
+    page.wait_for_function(
+        "() => document.getElementById('playViewSurface').clientHeight === 715")
+    parts = check_all_visible(page, 414, 715)
+    assert (parts["view"]["w"], parts["view"]["h"]) == (414, 715)
+    page.evaluate("() => window.__seen.set(640)")
+    page.wait_for_function(
+        "() => document.getElementById('playViewSurface').clientHeight === 640")
+    check_all_visible(page, 414, 640)
+    page.click("#playViewClose")
+    page.wait_for_function("() => document.getElementById('playView').hidden")
+    style = page.evaluate("() => document.getElementById('playView').style")
+    assert page.evaluate(
+        "() => ['top', 'left', 'width', 'height'].map("
+        "(k) => document.getElementById('playView').style.getPropertyValue(k))"
+    ) == ["", "", "", ""], style
+    assert page.errors == []
+
+
+#: The insets a notch takes, sent to the view as the shell sends them.
+NOTCH = 47
+SEND_INSETS = """(n) => window.postMessage({type: 'prelude:safe-area',
+  top: n, right: n, bottom: n, left: n}, location.origin)"""
+
+#: The close button as a fan meets it: its box, its target, its colour, and
+#: whether a tap at its centre lands on it.
+CLOSE_SEEN = """() => {
+  const b = document.getElementById('playViewClose');
+  const r = b.getBoundingClientRect();
+  const style = getComputedStyle(b);
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return {left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+          w: r.width, h: r.height, background: style.backgroundColor,
+          opacity: style.opacity, visibility: style.visibility,
+          display: style.display, hit: !!hit && b.contains(hit)};
+}"""
+
+
+def check_close(page, width, height):
+    seen = page.evaluate(CLOSE_SEEN)
+    assert inside(seen, width, height, margin=NOTCH), seen
+    assert seen["w"] >= 44 and seen["h"] >= 44, seen
+    assert seen["background"] == "rgb(16, 19, 25)", seen
+    assert seen["opacity"] == "1" and seen["visibility"] == "visible", seen
+    assert seen["display"] != "none" and seen["hit"], seen
+
+
+@pytest.mark.parametrize("viewport", SIZES)
+def test_the_close_button_is_inside_the_notch_and_never_hides(card, viewport):
+    """47 px insets on every side, upright and on its side: the close button
+    is wholly inside them, 44 by 44 px on a solid dark disc, and still there
+    and tappable 3 s into playback, after the bar has hidden."""
+    page = card("3750191", viewport=viewport, fullscreen=False)
+    opened(page)
+    page.evaluate(SEND_INSETS, NOTCH)
+    page.wait_for_function(
+        "(n) => document.getElementById('playView').style"
+        ".getPropertyValue('--pv-safe-top') === n + 'px'", arg=NOTCH)
+    check_close(page, viewport["width"], viewport["height"])
+    page.click("#playViewPlay")
+    page.wait_for_function("() => document.getElementById('playViewIcon')"
+                           ".textContent === 'pause'", polling=50)
+    page.wait_for_timeout(3000)
+    assert page.evaluate(AUDIO)["paused"] is False
+    page.wait_for_function(
+        "() => document.getElementById('playViewBar').hasAttribute('data-hidden')",
+        polling=50)
+    check_close(page, viewport["width"], viewport["height"])
+    assert page.errors == []
+
+
+#: Waits for the next popstate, or answers false after `ms` if none comes.
+NEXT_POPSTATE = """(ms) => { window.__popped = new Promise((done) => {
+  const t = setTimeout(() => done(false), ms);
+  addEventListener('popstate', () => { clearTimeout(t); done(true); }, {once: true});
+}); }"""
+POPPED = "() => window.__popped"
+
+
+@pytest.mark.parametrize("match_id", sorted(SEGMENTS["matches"]))
+def test_back_closes_the_view_and_the_recording_plays_on(card, match_id):
+    page = card(match_id)
+    play_to(page, 3)
+    length = page.evaluate("() => history.length")
+    opened(page)
+    assert page.evaluate("() => history.length") == length + 1
+    before = page.evaluate(AUDIO)
+    page.evaluate("() => history.back()")
+    page.wait_for_function("() => document.getElementById('playView').hidden")
+    after = page.evaluate(AUDIO)
+    assert after["paused"] is False and after["slot"] == before["slot"]
+    assert after["at"] >= before["at"]
+    assert "prelude_03_moment_card" in page.url
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("how", ("button", "escape"))
+def test_closing_takes_the_entry_away_so_back_does_not_reopen(card, how):
+    """Closed by its button or by Escape, the view's history entry goes, so
+    the entry before it is current again, and a back after that does not
+    open the view."""
+    page = card("3750191")
+    page.evaluate("() => history.pushState({before: true}, '')")
+    opened(page)
+    assert page.evaluate("() => history.state") == {"preludePlayView": True}
+    page.evaluate(NEXT_POPSTATE, 3000)
+    if how == "button":
+        page.click("#playViewClose")
+    else:
+        page.keyboard.press("Escape")
+    assert page.evaluate(POPPED) is True
+    assert page.evaluate("() => history.state") == {"before": True}
+    assert page.evaluate(VIEW_STATE)["hidden"]
+    page.evaluate(NEXT_POPSTATE, 3000)
+    page.evaluate("() => history.back()")
+    assert page.evaluate(POPPED) is True
+    page.wait_for_timeout(300)
+    assert page.evaluate("() => history.state") is None
+    assert page.evaluate(VIEW_STATE)["hidden"]
+    assert "prelude_03_moment_card" in page.url
+    assert page.errors == []
+
+
+def test_in_the_shell_the_frame_is_the_visual_viewport(engine, web_server):
+    """The shell in a window 414 by 896 whose visible part is 715 tall: open,
+    the frame is the visible part, and the pitch's outline, the bar, the
+    scrubber and the close button are inside it on the page; closed, the
+    frame's box is the stylesheet's again."""
+    context = engine.new_context(
+        viewport={"width": 414, "height": 896}, has_touch=True, is_mobile=True,
+    )
+    context.add_init_script(NO_FULLSCREEN)
+    context.add_init_script(shorter_visual_viewport(715))
+    try:
+        page = context.new_page()
+        remember(page, web_server, "3750191", "neutral", None)
+        page.goto(web_server.url(SHELL))
+        page.wait_for_function("() => document.getElementById('launch').hidden")
+        page.evaluate("() => { document.getElementById('screen').src = "
+                      "'prelude_03_moment_card.html?match=3750191'; }")
+        page.wait_for_function(
+            "() => { const d = document.getElementById('screen').contentDocument; "
+            "const b = d && d.getElementById('playViewOpen'); return !!b && !b.disabled; }"
+        )
+        closed = page.evaluate(FRAME)
+        frame = page.frame_locator("#screen")
+        frame.locator("#playViewOpen").click()
+        page.wait_for_function(
+            "() => document.getElementById('frame').getBoundingClientRect().height === 715")
+        inside_card = page.frame(url=re.compile(r"prelude_03_moment_card"))
+        inside_card.wait_for_function(
+            "() => document.getElementById('playViewSurface').clientHeight === 715")
+        whole = page.evaluate(FRAME)
+        assert (whole["x"], whole["y"], whole["w"], whole["h"]) == (0, 0, 414, 715)
+        offset = page.evaluate(
+            "() => document.getElementById('screen').getBoundingClientRect().top")
+        parts = inside_card.evaluate(VISIBLE_PARTS)
+        for name in ("pitch", "bar", "scrubber", "close"):
+            part = dict(parts[name])
+            part["top"] += offset
+            part["bottom"] += offset
+            assert inside(part, 414, 715), (name, part)
+        frame.locator("#playViewClose").click()
+        page.wait_for_function(
+            "() => !document.documentElement.hasAttribute('data-play-view')")
+        assert page.evaluate(FRAME) == closed
+        assert page.evaluate(
+            "() => ['top', 'left', 'width', 'height'].map("
+            "(k) => document.getElementById('frame').style.getPropertyValue(k))"
+        ) == ["", "", "", ""]
+    finally:
+        context.close()

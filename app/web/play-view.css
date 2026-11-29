@@ -38,15 +38,23 @@
 html.pv-open-page, html.pv-open-page body { overflow: hidden; }
 html.pv-open-page body { transform: none !important; }
 
-/* The view: the whole viewport, above everything on the card. Nothing in
- * it is turned: the adapter lays the pitch out for whatever box this is.
+/* The view: the visible part of the screen, above everything on the card.
+ * play-view.js sets its box from the visual viewport while it is open, so
+ * a browser's toolbars never cover it; without that, the small viewport
+ * (svh) and then the dynamic one (dvh) stand in. Nothing in it is turned:
+ * the adapter lays the pitch out for whatever box this is.
  *
  * The insets: inside the shell's iframe env() reads 0, so the shell sends
  * its own numbers, which play-view.js sets as --pv-safe-*. Opened on its
  * own, the card reads env() itself. */
 .pv {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  height: 100svh;
+  height: 100dvh;
   z-index: 1000;
   background: #101512;
   overflow: hidden;
@@ -73,7 +81,9 @@ html.pv-open-page body { transform: none !important; }
   font-family: 'Hanken Grotesk', sans-serif;
 }
 
-/* The collapse icon, in the top corner. */
+/* The collapse icon, in the top corner inside the insets, on a solid dark
+ * disc with a 44 by 44 px target. It never hides: not with the bar and not
+ * while the recording plays. */
 .pv-close {
   position: absolute;
   top: calc(var(--pv-top) + 0.5rem);
@@ -85,9 +95,10 @@ html.pv-open-page body { transform: none !important; }
   justify-content: center;
   border: 0;
   border-radius: 9999px;
-  background: rgba(16, 19, 25, 0.55);
+  background: #101319;
   color: #e1e2ea;
   cursor: pointer;
+  z-index: 2;
 }
 
 /* The bar: slim and translucent, over the grass along the bottom, its

@@ -30,8 +30,15 @@
  * closing it unlocks the orientation and leaves full screen, each in its own
  * try and catch. Nothing is turned and nothing guesses the phone's way up:
  * the adapter fits the pitch to the view's own box, left to right when the
- * box is wider than tall and top to bottom when it is taller. Leaving full
+ * box is wider than tall and top to bottom when it is taller. The box is
+ * the visual viewport, the part of the screen a browser's toolbars leave
+ * visible, set while the view is open and again as it changes. Leaving full
  * screen from outside, by the back gesture or Escape, closes the view.
+ *
+ * **Back.** Opening adds one history entry, so the back gesture, which on
+ * a phone without full screen leaves the page, closes the view instead,
+ * with the recording left as it is. Closing any other way takes that entry
+ * away again, so a later back does not open the view.
  *
  * **The shell.** Inside `index.html` the card is in an iframe, where the
  * safe-area insets read 0, and the shell pads the frame by them. Opening
@@ -47,7 +54,9 @@
  * recording plays it hides 2 s after the last tap and a tap brings it back;
  * it never hides while paused or while a control in it has keyboard focus.
  * The collapse icon closes the view, so does Escape, and closing gives focus
- * back to the button that opened it. The recording goes on playing.
+ * back to the button that opened it. The recording goes on playing. The
+ * collapse icon never hides with the bar: it stays in its corner inside the
+ * insets, on a solid dark disc, while the recording plays.
  */
 (function () {
   "use strict";
@@ -116,6 +125,7 @@
     var hideTimer = null;
     var scrubPointer = null;
     var released = false;
+    var pushed = false;
 
     var loading = adapter.load("", VERSION).then(function (both) {
       data = both;
@@ -343,11 +353,58 @@
       if (isOpen && view) view.refit();
     });
 
+    // The view's box is the visible part of the screen: the visual
+    // viewport, so a browser's toolbars never cover the pitch, the bar or
+    // the close button. Without it the stylesheet's dvh and svh stand in.
+    function fit() {
+      var seen = window.visualViewport;
+      if (!seen) return;
+      dialog.style.top = seen.offsetTop + "px";
+      dialog.style.left = seen.offsetLeft + "px";
+      dialog.style.width = seen.width + "px";
+      dialog.style.height = seen.height + "px";
+    }
+
+    function unfit() {
+      ["top", "left", "width", "height"].forEach(function (side) {
+        dialog.style.removeProperty(side);
+      });
+    }
+
+    if (window.visualViewport) {
+      ["resize", "scroll"].forEach(function (name) {
+        window.visualViewport.addEventListener(name, function () {
+          if (isOpen) fit();
+        });
+      });
+    }
+
+    // The back gesture closes the view: opening adds one history entry,
+    // and leaving it closes the view with the recording left as it is.
+    // Closing any other way takes the entry away again.
+    function ours(state) {
+      return !!(state && state.preludePlayView);
+    }
+
+    window.addEventListener("popstate", function (e) {
+      if (isOpen && pushed && !ours(e.state)) {
+        pushed = false;
+        close();
+      }
+    });
+
     function open() {
       if (isOpen || !released || !data || !card) return;
       isOpen = true;
       tellShell(true);
+      fit();
       dialog.hidden = false;
+      try {
+        window.history.pushState({ preludePlayView: true }, "");
+        pushed = true;
+      } catch (err) {
+        // With no entry the back gesture leaves the card, as it did before.
+      }
       document.documentElement.classList.add("pv-open-page");
       // The rest of the page is out of reach while the view is up: no focus
       // and no reader moves behind it.
@@ -403,9 +460,14 @@
       tellShell(false);
       if (view) view.resetZoom();
       document.documentElement.classList.remove("pv-open-page");
+      unfit();
       showBar();
       returnFocus();
       if (leaving) leaving.then(returnFocus);
+      if (pushed) {
+        pushed = false;
+        if (ours(window.history.state)) window.history.back();
+      }
     }
 
     // While an element is full screen the engine holds everything outside it
