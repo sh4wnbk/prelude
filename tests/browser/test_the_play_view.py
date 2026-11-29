@@ -19,7 +19,9 @@ lock, which is the iPhone's case. What is held:
 * the pitch keeps its true shape and is as large as fits with its verge,
   the grass covers the view, and every circle is round; inside the shell the
   frame's safe-area padding is dropped while the view is open, the view's
-  controls sit inside the insets, and the padding comes back on closing;
+  controls sit inside the insets, and the padding comes back on closing; and
+  in WebKit at 844 by 390 with no full screen the shell drops its bezel, the
+  view's box is the viewport, and the bezel comes back on closing;
 * the circles are at least 10 px in radius, sized from the short side, and
   the current ones glow;
 * the bar hides 2 s after the last tap while playing, comes back on a tap,
@@ -569,6 +571,63 @@ def test_the_shell_gives_up_its_insets_while_the_view_is_open(engine, web_server
         assert page.evaluate(
             "() => getComputedStyle(document.getElementById('frame')).paddingBottom"
         ) == "34px"
+    finally:
+        context.close()
+
+
+#: The shell's frame: its box on the page and the bezel it draws.
+FRAME = """() => { const f = document.getElementById('frame');
+  const b = f.getBoundingClientRect(); const st = getComputedStyle(f);
+  return {x: b.left, y: b.top, w: b.width, h: b.height,
+          border: st.borderTopWidth, radius: st.borderTopLeftRadius,
+          bodyPadding: getComputedStyle(document.body).paddingTop}; }"""
+
+
+def test_the_shell_drops_its_bezel_while_the_view_is_open(webkit_browser, web_server):
+    """WebKit at 844 by 390, past the shell's 501 px breakpoint, with no full
+    screen: a phone on its side. Open, the frame is the whole viewport and so
+    is the view's box; closed, the bezel and the frame's size come back."""
+    context = webkit_browser.new_context(
+        viewport=LANDSCAPE, has_touch=True, is_mobile=True,
+    )
+    context.add_init_script(NO_FULLSCREEN)
+    try:
+        page = context.new_page()
+        remember(page, web_server, "3750191", "neutral", None)
+        page.goto(web_server.url(SHELL))
+        page.wait_for_function("() => document.getElementById('launch').hidden")
+        page.evaluate("() => { document.getElementById('screen').src = "
+                      "'prelude_03_moment_card.html?match=3750191'; }")
+        page.wait_for_function(
+            "() => { const d = document.getElementById('screen').contentDocument; "
+            "const b = d && d.getElementById('playViewOpen'); return !!b && !b.disabled; }"
+        )
+        frame = page.frame_locator("#screen")
+        # The page scrolls to bring the button up, so the bezel is read after.
+        frame.locator("#playViewOpen").scroll_into_view_if_needed()
+        bezel = page.evaluate(FRAME)
+        assert (bezel["w"], bezel["h"]) == (390 + 2 * 16, 844 + 2 * 16)
+        assert bezel["border"] == "16px"
+        frame.locator("#playViewOpen").click()
+        inside = page.frame(url=re.compile(r"prelude_03_moment_card"))
+        assert inside.evaluate("() => !document.fullscreenElement")
+        inside.wait_for_function(
+            "([w, h]) => { const s = document.getElementById('playViewSurface'); "
+            "return s.clientWidth === w && s.clientHeight === h; }",
+            arg=[LANDSCAPE["width"], LANDSCAPE["height"]],
+        )
+        whole = page.evaluate(FRAME)
+        assert (whole["x"], whole["y"], whole["w"], whole["h"]) == (
+            0, 0, LANDSCAPE["width"], LANDSCAPE["height"])
+        assert whole["border"] == "0px" and whole["radius"] == "0px"
+        state = inside.evaluate(VIEW_STATE)
+        assert state["size"] == [LANDSCAPE["width"], LANDSCAPE["height"]]
+        assert state["orientation"] == "across"
+        frame.locator("#playViewClose").click()
+        page.wait_for_function(
+            "() => !document.documentElement.hasAttribute('data-play-view')"
+        )
+        assert page.evaluate(FRAME) == bezel
     finally:
         context.close()
 

@@ -351,10 +351,14 @@ The play view, settled in Task 4 on 2026-11-28:
   `body` gives up the transform `phone-frame.css` puts on it above 501 px,
   which would otherwise hold the view inside the bezel.
 - The shell, settled in Task 4b: opening posts `prelude:play-view` to
-  `index.html`, which drops the frame's safe-area padding and answers with
-  the insets it was; the view keeps the close button and the bar's controls
+  `index.html`, which drops the frame's safe-area padding and, at any width,
+  its bezel: the frame takes the whole viewport, so a phone on its side,
+  past the 501 px breakpoint, gets the whole screen for the picture. The
+  breakpoint itself is unchanged. The shell answers with the insets, read
+  off a hidden box padded by `--safe-*`, since inside the bezel the frame's
+  own padding is 0; the view keeps the close button and the bar's controls
   inside them, and the bar lies over the grass, translucent. Closing posts
-  again and the padding comes back.
+  again, and the bezel, the frame's size and the padding come back.
 - One playback: the view has no audio of its own. Its play button goes
   through the card's own play handler and its scrubber through the card's own
   seek, both handed over by `Prelude.whenCardPlayer`. Opening and closing
@@ -1060,12 +1064,6 @@ Carried from Tasks 3 to 3c; none is wrong about anything drawn.
 - The test page `tests/browser/pages/birdseye.html` sets sans-serif, so the
   eight picture-only renders are not in the app's body font; the play view
   and its two renders are.
-- Above 501 px wide `index.html` draws the desktop bezel, a 390 by 844 frame.
-  A phone held on its side is wider than that, so in the shell it gets the
-  bezel too, and the play view, which fits its box, is laid out in that tall
-  box. On Android full screen lifts the view out of the frame; on an iPhone
-  on its side it does not. A breakpoint that also asks for height would fix
-  it; that is the shell's layout, not the view's, and is left for Shawn.
 - The bar lies over the grass, so while it shows it can cover the bottom of
   the pitch and a circle there; flags keep off it, circles and lines do not.
 
@@ -1147,7 +1145,10 @@ safe-area padding dropped while the view is open; larger circles, earlier
 marks at 60% and lines at 40%, a glow on the current circle; a dashed line
 joining a player's positions where nothing else does; pinch zoom, drag and
 double tap; the play view's tests in WebKit as well as Chromium, locally
-and in CI; the review images again; and the handoff.
+and in CI; the review images again; and the handoff. Then, the same day:
+the 501 px breakpoint left as it is, and the shell dropping its bezel while
+the view is open, at any width, with a WebKit test at 844 by 390 without
+full screen.
 
 **What changed.** `app/web/birdseye-football.js` lays the pitch out for its
 own box under a ResizeObserver, with the axes swapped in `place` when the
@@ -1158,7 +1159,9 @@ the current circles' glow, and dims earlier circles and lines by kind.
 `app/web/play-view.js` and `app/web/play-view.css` lose the rotation and
 gain the shell messages, the insets, the zoom gestures and the bar as an
 obstacle only while it shows; `body` gives up `phone-frame.css`'s
-transform while the view is open. `app/web/index.html` answers the card.
+transform while the view is open. `app/web/index.html` answers the card,
+gives up its padding and its bezel while the view is open, and reads the
+insets off a hidden box padded by them.
 `tests/browser/conftest.py` launches WebKit beside Chromium from one driver,
 `tests/browser/test_the_play_view.py` is rewritten for both engines, and
 `tests/browser/test_birdseye.py` reads lines with no arrowhead and checks
@@ -1203,16 +1206,17 @@ play_view_3750191_storyteller_neutral_390x844.png: storyteller_neutral, playing 
    never stretched.
 
 **The evidence.** At the start, on a clean tree at `56992ab`: `2184 passed`
-and all five gates at exit 0. At the end: `2184 passed`, all five gates at exit 0, and the browser suite `347
-passed`, with `tests/browser/test_the_play_view.py` its 106, 53 in each
-engine, and no tracked file changed by the run. The CI run is in the
+and all five gates at exit 0. At the end: `2184 passed`, all five gates at exit 0, and the browser suite `348
+passed`, with `tests/browser/test_the_play_view.py` its 107: 53 in each
+engine and the bezel test in WebKit alone. No tracked file changed by the
+run. The CI run is in the
 report for this commit.
 
 **Found, not fixed.**
 
-- On a phone held on its side the shell draws its desktop bezel, so on an
-  iPhone the view is laid out in a 390 by 844 box; the fix is the shell's
-  breakpoint, in Open items for Shawn.
+- Every screen but the open play view still gets the desktop bezel on a
+  phone held on its side, because the 501 px breakpoint is unchanged, as
+  Shawn decided.
 - The bar covers the bottom of the pitch while it shows, as the spec has
   it; flags keep off it and circles do not.
 - Playwright's WebKit is not Safari on an iPhone: no safe areas, no home
