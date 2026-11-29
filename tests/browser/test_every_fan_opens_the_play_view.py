@@ -25,8 +25,8 @@ broken on the card; a refresh with the view open brings the card back with
 the view closed; a closed and reopened tab brings the card back for a new
 listener with the view closed and working.
 
-**The drawing.** While playing, a line is seen part drawn, between zero and
-full; after a scrub, every spoken line is full in the first picture drawn;
+**The drawing.** Paused half way through its draw, a line is part drawn,
+between zero and full, and playing on completes it; after a scrub, every spoken line is full in the first picture drawn;
 at the 1986 Butcher duel, Butcher's X is above Maradona's circle.
 
 The rule that "Verified from play data" waits for the frozen narration is
@@ -40,7 +40,7 @@ import pytest
 from tests.browser.conftest import (
     LISTENERS, NARRATORS, PLAY_OFFERED, VIEWPORT, WEB, track_reads,
 )
-from tests.browser.test_birdseye import READ
+from tests.browser.test_birdseye import READ, line_timing
 from tests.browser.test_the_play_view import (  # noqa: F401  fixtures
     LABEL, OPEN_OFFERED, card, engine, starts,
 )
@@ -169,16 +169,39 @@ LEFT_OVER = """() => ({
 })"""
 
 
+#: Waits until the recording's position has held still for 150 ms and no
+#: seek is in flight. WebKit answers a seek with the position asked for and
+#: settles on the one it reached a moment later, `ended` included.
+SETTLED = """() => new Promise((done) => {
+  const a = window.__card.controls.audio;
+  let last = null;
+  const t = setInterval(() => {
+    const now = a.currentTime;
+    if (!a.seeking && now === last) { clearInterval(t); done(now); }
+    last = now;
+  }, 150);
+})"""
+
+
+def settle(page):
+    return page.evaluate(SETTLED)
+
+
 def seek(page, ms):
-    """Seek the card's recording to `ms`, through the card's own seek."""
+    """Seek the card's recording to `ms`, through the card's own seek, and
+    wait for the seek to finish."""
     page.evaluate(
-        "(ms) => window.__card.controls.seek(ms / 1000 / window.__card.controls.length())",
+        """(ms) => new Promise((done) => {
+             const a = window.__card.controls.audio;
+             const fallback = setTimeout(done, 3000);
+             a.addEventListener('seeked', () => { clearTimeout(fallback); done(); },
+                                {once: true});
+             window.__card.controls.seek(ms / 1000 / window.__card.controls.length());
+           })""",
         ms,
     )
-    page.wait_for_function(
-        "(ms) => Math.abs(window.__card.controls.audio.currentTime * 1000 - ms) < 250",
-        arg=ms,
-    )
+    if page.evaluate("() => window.__card.controls.audio.paused"):
+        settle(page)
 
 
 def toggle(page):
@@ -190,15 +213,19 @@ def toggle(page):
         page.evaluate("() => window.__card.controls.toggle()")
 
 
+# The waits below poll on a timer rather than on animation frames, which
+# headless WebKit on the CI runner gives slowly.
 def play(page):
     toggle(page)
-    page.wait_for_function("() => !window.__card.controls.audio.paused")
+    page.wait_for_function(
+        "() => !window.__card.controls.audio.paused || window.__card.controls.audio.ended",
+        polling=10)
 
 
 def pause(page):
     toggle(page)
-    page.wait_for_function("() => window.__card.controls.audio.paused")
-
+    page.wait_for_function("() => window.__card.controls.audio.paused", polling=10)
+    settle(page)
 
 def spoken(match_id, slot, ms):
     """The records `draw_from` gives to the segments started by `ms`."""
@@ -210,6 +237,8 @@ def spoken(match_id, slot, ms):
 def open_and_check(page, match_id, slot):
     """Open the view and hold what it shows, then close it; answers the
     picture it opened on."""
+    if page.evaluate("() => window.__card.controls.audio.paused"):
+        settle(page)
     before = page.evaluate(NOW)
     page.click("#playViewOpen")
     page.wait_for_function(DRAWN_ONCE)
@@ -267,17 +296,15 @@ def test_every_fan_opens_the_view_at_the_start_mid_way_paused_and_after_the_end(
     paused = open_and_check(page, match_id, slot)
     assert paused["drawnAt"] >= mid["drawnAt"]
 
-    # After the end.
+    # After the end, played through to it.
     length = page.evaluate("() => window.__card.controls.length()")
     seek(page, length * 1000 - 400)
     play(page)
-    # WebKit reports `ended` a moment before `paused`, and settles the
-    # position as it pauses, so both are waited for and then a little more.
     page.wait_for_function(
         "() => window.__card.controls.audio.ended && window.__card.controls.audio.paused",
-        timeout=15000)
-    page.wait_for_timeout(300)
+        polling=50, timeout=30000)
     ended = open_and_check(page, match_id, slot)
+    assert ended["drawnAt"] >= times[-1]
     assert set(ended["marks"]) == set(
         SEGMENTS["matches"][match_id]["slots"][slot]["draw_from"])
     assert page.errors == []
@@ -395,42 +422,72 @@ def test_a_closed_and_reopened_tab_brings_the_card_back_closed(
 # --- the drawing -------------------------------------------------------------
 
 
-def first_step_with_a_line(match_id, slot):
-    """The first segment that draws a record with a line, with time before
-    the next segment for the line to be seen growing."""
-    records = SEGMENTS["matches"][match_id]["records"]
-    draw_from = SEGMENTS["matches"][match_id]["slots"][slot]["draw_from"]
-    times = starts(match_id, slot)
-    for step in range(len(times) - 1):
-        if times[step + 1] - times[step] < 300:
-            continue
-        if any(at == step and records[one]["type"] in ("Pass", "Carry", "Shot")
-               for one, at in draw_from.items()):
-            return step
-    raise AssertionError("no segment draws a line")
+#: The slot's marks as the adapter plans them, read in the page.
+PLANNED = """([match, slot]) => Prelude.birdseyeFootball.load('').then(
+  (data) => Prelude.birdseyeFootball.plan(data, match, slot, null).marks)"""
+
+#: Press play, then pause from inside the page as soon as the recording
+#: passes `ms`, on a 5 ms timer rather than on animation frames, which
+#: headless WebKit on the CI runner gives slowly. Answers where it paused.
+PLAY_THEN_PAUSE_AT = """(ms) => new Promise((done) => {
+  const audio = window.__card.controls.audio;
+  window.__card.controls.toggle();
+  const timer = setInterval(() => {
+    if (!audio.paused && audio.currentTime * 1000 >= ms) {
+      clearInterval(timer);
+      window.__card.controls.toggle();
+      done(audio.currentTime * 1000);
+    }
+  }, 5);
+})"""
+
+#: One line's state: how far it is drawn, its rendered length, its head.
+ONE_LINE = """([mark, kind]) => {
+  const g = document.querySelector('#playViewSurface [data-mark="' + mark +
+                                    '"][data-line="' + kind + '"]');
+  if (!g) return null;
+  const l = g.querySelector('line:not([data-under])');
+  const n = (k) => Number(l.getAttribute(k));
+  const head = g.querySelector('[data-head]');
+  return {grown: Number(g.getAttribute('data-grown')),
+          length: Math.hypot(n('x2') - n('x1'), n('y2') - n('y1')),
+          head: head ? head.getAttribute('visibility') : null};
+}"""
 
 
 @pytest.mark.parametrize("match_id", MATCHES)
-def test_while_playing_a_line_is_seen_part_drawn(card, match_id):
+def test_a_pause_mid_way_through_a_line_leaves_it_part_drawn(card, match_id):
+    """The slot's longest line: paused half way through its draw it is
+    between zero and full with no arrowhead, and playing on completes it."""
     page = card(match_id)
     slot = page.evaluate(HOLD)
-    times = starts(match_id, slot)
-    step = first_step_with_a_line(match_id, slot)
-    seek(page, times[step] - 300)
+    marks = page.evaluate(PLANNED, [match_id, slot])
+    timing = {key: one for key, one in line_timing(match_id, slot, marks).items()
+              if not key.endswith(" join")}
+    key = max(timing, key=lambda k: timing[k][2])
+    step, begin, each = timing[key]
+    assert each >= 200, (key, each)
+    mark, kind = key.split(" ")
+    # Before the segment starts, so its lines are not drawn in full at once.
+    seek(page, starts(match_id, slot)[step] - 300)
     page.click("#playViewOpen")
     page.wait_for_function(DRAWN_ONCE)
-    page.evaluate(WATCH_THE_VIEW)
-    play(page)
-    page.wait_for_function(track_reads("valuenow", "v > %s" % ((times[step + 1] + 100) / 1000)))
-    pause(page)
-    grown = page.evaluate("() => window.__seen.grown")
-    part = [one for one in grown if 0 < one["value"] < 1]
-    assert part, grown
-    assert all(one["length"] > 0 for one in part)
-    mine = [one for one in page.evaluate(PICTURE)["lines"] if one["step"] == step]
-    assert mine and all(one["grown"] == 1 for one in mine), mine
+    page.evaluate(PLAY_THEN_PAUSE_AT, begin + each / 2)
+    at = settle(page) * 1000
+    line = page.evaluate(ONE_LINE, [mark, kind])
+    assert line is not None
+    # Where the line stopped follows where the recording stopped; WebKit
+    # reports a slightly earlier position as it pauses, and a line is never
+    # taken back, so it is held to a tenth either way.
+    expected_part = (at - begin) / each
+    assert 0 < line["grown"] < 1, (line, expected_part)
+    assert line["grown"] == pytest.approx(expected_part, abs=0.1)
+    assert line["length"] > 0 and line["head"] == "hidden", line
+    page.evaluate(PLAY_THEN_PAUSE_AT, begin + each + 400)
+    settle(page)
+    line = page.evaluate(ONE_LINE, [mark, kind])
+    assert line["grown"] == 1 and line["head"] == "visible", line
     assert page.errors == []
-
 
 @pytest.mark.parametrize("match_id", MATCHES)
 def test_after_a_scrub_every_spoken_line_is_full_in_the_first_picture(card, match_id):

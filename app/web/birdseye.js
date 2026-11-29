@@ -54,9 +54,10 @@
  * mark order, a mark's join before its path) grow one after another from
  * their start to their end, each over the shorter of GROW_MS and the step's
  * time to the next step's start shared among them, so all of them finish
- * before the next step starts. A line's arrowhead appears when it is
- * complete. `grow(ms)` sets every line still growing to its length at `ms`
- * and answers whether any still is. A still picture, and every picture under
+ * by the time the next step starts. A line's arrowhead appears when it is
+ * complete. `grow(ms)` sets every line still growing to its length at `ms`,
+ * never shorter than it already is, and answers whether any still is. A
+ * still picture, and every picture under
  * prefers-reduced-motion, draws every line in full at once; a step that
  * starts after a still picture's time grows its lines as it starts.
  *
@@ -231,11 +232,14 @@
       });
       if (entry.head) entry.head.setAttribute("visibility", f >= 1 ? "visible" : "hidden");
       entry.g.setAttribute("data-grown", String(f));
+      entry.f = f;
     }
 
+    // A line only ever grows within one picture: an engine that reports an
+    // earlier time as it pauses does not take back what was drawn.
     function growTo(ms) {
       growing = growing.filter(function (entry) {
-        var f = grownAt(entry, ms);
+        var f = Math.max(entry.f, grownAt(entry, ms));
         extend(entry, f);
         return f < 1;
       });

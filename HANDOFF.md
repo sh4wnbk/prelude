@@ -348,7 +348,8 @@ picture's dark chalkboard.
   line is complete. Circles, rings, bursts and flags appear at the
   segment's start, as before, and flags are placed against every line's
   full length, so they do not move while a line grows. A pause stops a line
-  where it is.
+  where it is, and within one picture a line never gets shorter, even when an
+  engine reports an earlier position as it pauses.
 - On opening, after a seek and under prefers-reduced-motion, every line of
   every segment already started is drawn in full at once. A resize, a zoom,
   the bar coming and going and the body font arriving draw the same picture
@@ -1223,6 +1224,16 @@ a stored state and init scripts.
    as it pauses, so the after-the-end opening waits for both.
 5. Current state said nine files in `tests/browser/` where ten were
    committed; it now says eleven.
+6. The first CI run failed 19 of the new file's WebKit tests: Playwright's
+   waits poll on animation frames by default, and headless WebKit on the
+   runner gives them slowly, so a recording that played its last 400 ms and
+   stopped was never seen playing, and a line's growth was never caught half
+   way. The waits that matter poll on a timer, and the part-drawn test pauses
+   from inside the page on a 5 ms timer. Locally WebKit also answers a seek
+   with the position asked for and settles on a slightly different one (and
+   `ended` with it) about 100 ms later, and reports an earlier position as it
+   pauses; the tests wait for a seek to finish and for the position to hold,
+   and `grow` never takes back what a line has drawn.
 
 **The evidence.** At the start, on a clean tree at `137e5c7`: `2184 passed`
 and all five gates at exit 0. At the end: `2184 passed`, all five gates at
