@@ -132,6 +132,20 @@ fan and in every state, and `scripts/render_birdseye.py` draws the review
 renders in `docs/images/birdseye/`. `main` does not have any of it, so the
 deployed site and the hosted API are unchanged.
 
+### Product direction (planned, not built)
+
+**Planned. None of this is in the code, and nothing in this block describes
+what the repo does today.** Prelude is meant to be sport agnostic and, in the
+long run, not tied to the IBM stack. Phones now carry their own LLMs and
+voice assistants, so Prelude's job is to take play data from whichever
+licensed feed, hand it to the phone's LLM to translate into narration, and
+hand that narration to the phone's voice assistant to speak. The IBM services in this build (watsonx for
+the narration, Text to Speech for the voice, Orchestrate for the agent) serve
+the lab submission. `CLAUDE.md` holds the one rule this puts on the code
+today: the bird's-eye view depends on no IBM service and on no single data
+feed or audio source, reading play records through a sport adapter and timing
+through the segment contract.
+
 ### The interfaces
 
 Code is written against these rather than against each other. The first three
@@ -145,7 +159,7 @@ are the seams that let a module be replaced or be someone else's to build.
 | the grounding check | `app/grounding.py` | read by `app/narration.py` and by every script that writes a narration |
 | the goal-call grammar | `app/narration_grammar.py` | read by `app/grounding.py` for a narration that cites nothing |
 | the play segments: `segments(text, facts, persona, side)` | `app/play_segments.py` | read by `scripts/write_play_segments.py`, on `birds-eye` |
-| the bird's-eye renderer: `Prelude.birdseye(svg, {steps, marks, flags, keepOut, place})`, whose `picture(ms)` answers the ids drawn and the current segment, and `picture(ms, {still: true})` draws with no pulse | `app/web/birdseye.js` | `app/web/birdseye-football.js`, on `birds-eye`, mounted by `app/web/play-view.js` on the moment card |
+| the bird's-eye renderer: `Prelude.birdseye(svg, {steps, marks, flags, lineTone, keepOut, place})`, whose `picture(ms)` answers the ids drawn and the current segment, and `picture(ms, {still: true})` draws with no pulse | `app/web/birdseye.js` | `app/web/birdseye-football.js`, on `birds-eye`, mounted by `app/web/play-view.js` on the moment card |
 | the shell and the play view: `prelude:play-view` from the card with `open`, and `prelude:safe-area` back from the shell with the four insets in pixels | `app/web/play-view.js` and `app/web/index.html` | the two pages, same origin only, on `birds-eye` |
 | the card's player, for the play view: `Prelude.whenCardPlayer(callback)`, answering `{controls: {audio, toggle, seek, length}, match, slot}` | `app/web/narration-player.js` | read by `app/web/play-view.js`, on `birds-eye` |
 | the slot rule, as one table | `tests/slot_rows.json` | `Prelude.slotFor` in `app/web/match-content.js` and `slot_for` in `app/api.py` |
@@ -265,7 +279,12 @@ picture's dark chalkboard.
   top to bottom with the scoring side attacking upwards. That is the axes
   swapped in the adapter's `place`, a proper rotation of the points and not a
   mirror, and nothing is rotated: no CSS transform, no SVG transform, and the
-  text upright. Nothing guesses the phone's way up.
+  text upright. Nothing guesses the phone's way up. Settled in Task 5c, the
+  pixels a control covers along the bottom of the box (`below`, which the play
+  view answers with the bar's) are kept out of the fit: the pitch and its
+  verge sit above the bar, while the grass still runs under it. The bar's box
+  is there whether it shows or has faded out, so the picture does not resize
+  each time it hides.
 - Zoom: two fingers pinch the pitch up to 4 times larger about the point
   between them, one finger drags it while it is larger, and a double tap
   puts it back; the view box is what changes, so the marks keep their
@@ -302,17 +321,27 @@ picture's dark chalkboard.
 - One frame: every record of the side that did not score is turned to
   (120 - x, 80 - y). The scoring side is the team of the one Shot whose
   outcome is Goal, and anything else throws.
-- Colour by side: the listener's side amber, everything else chalk white,
-  and a neutral listener gets no amber. No team colours, because nothing in
-  the repo records them. Line style by kind. Every line and ring has a thin
-  dark outline so it reads on grass. The burst is larger than every other
-  mark and glows in the scoring side's colour, and once the Shot is drawn
-  its goal frame takes that colour too: amber only for a fan of the scoring
-  side, chalk white otherwise.
+- Amber is the play, circles carry the side, settled in Task 5c: every line
+  (the object and actor paths, their arrowheads and the join), the current
+  segment's line glow, the attempt burst and, once the Shot is drawn, its
+  goal frame are amber for every listener. The circles carry the side
+  instead: plain for the scoring side and crossed for the other, filled
+  amber for the listener's own side and chalk white for everyone else, so a
+  neutral listener gets chalk circles. A flag keeps its side-tinted border,
+  with its name and its stem in the same colour, and the beat ring and the
+  pulse keep the side's colour too: the rule names the lines, the glow, the
+  burst and the frame. No team colours, because nothing in the repo
+  records them. Line style by kind. Every line and ring has a thin dark
+  outline so it reads on grass, and the burst is larger than every other
+  mark and glows.
 - A line that ends on a circle or ring aims at its centre and stops at its
   radius plus 4px, so the arrowhead sits outside it. The Shot's line is the
-  exception and runs into the burst. Sizes are screen pixels, turned into
-  the surface's units each time a picture is drawn. A circle's radius is 3%
+  exception and runs into the burst. What the clearance leaves is what is
+  drawn, settled in Task 5c: a line shorter than its arrowhead is drawn
+  without one, and where the two circles touch no line is drawn at all,
+  because there is nothing between them to draw. A line is never drawn
+  backwards, so no arrowhead tip lies behind its own start. Sizes are screen
+  pixels, turned into the surface's units each time a picture is drawn. A circle's radius is 3%
   of the view's short side and never less than 10 px; a ring is 1.7 times
   it and the burst 2.6 times.
 - Line style, settled in Task 5b after a reference GIF Shawn shared: a line
@@ -421,7 +450,9 @@ The play view, settled in Task 4 on 2026-11-28:
   no pulse. While playing it is drawn again as each segment starts, which is
   the only time a pulse grows. A pause stops that and takes away a pulse
   still growing, and a seek draws the new time with no pulse.
-- The bar is slim and translucent: play and pause and the scrubber. While
+- The bar is slim and translucent: play and pause and the scrubber. It never
+  covers the play, settled in Task 5c: the pitch and its verge are fitted
+  into what it leaves above them, and only the grass runs under it. While
   playing it hides 2 s after the last tap and a tap brings it back; it never
   hides while paused or while a control in it has keyboard focus, read as
   `:focus-visible`, so a finger's tap does not hold it up. The collapse icon
@@ -435,12 +466,15 @@ The play view, settled in Task 4 on 2026-11-28:
   closes the view instead, with the recording left playing or paused as it
   was. Closing any other way (the collapse icon, Escape, leaving full
   screen) takes that entry away with `history.back()`, so a later back does
-  not open the view. While an element is full screen Chromium holds the rest of the
-  page out of reach, so the focus is given back again once full screen has
-  been left.
-- The listener's amber is the fan's own answer, `team_a` as the home team
-  and `team_b` as the away team, not the slot's: a fan with a side who hears
-  the neutral storyteller still sees their side in amber.
+  not open the view. A refresh with the view open leaves that entry behind
+  and the view comes back closed, so, settled in Task 5c, an entry of the
+  view's own is replaced on load: the first back after a refresh closes the
+  view it opened rather than landing on the entry the refresh left. While an
+  element is full screen Chromium holds the rest of the page out of reach, so
+  the focus is given back again once full screen has been left.
+- The listener's side is the fan's own answer, `team_a` as the home team and
+  `team_b` as the away team, not the slot's: a fan with a side who hears the
+  neutral storyteller still sees their own side's circles in amber.
 - No "Verified from play data" anywhere in the view.
 - `tests/browser/test_the_play_view.py` runs every test in Chromium and in
   WebKit. With `is_mobile`, WebKit offers no full screen and no orientation
@@ -455,6 +489,14 @@ The play view, settled in Task 4 on 2026-11-28:
   `reasoning_effort` low. The endpoint and the effort travel with the
   candidate in `app/narration_config.py`, because a model id alone does not
   reach a model.
+- Medium effort does not reliably finish, and low stays the setting. The
+  experiment, on 2026-11-30, asked `gpt-oss-120b` at `reasoning_effort`
+  medium for 2022 `storyteller_neutral`. Run 1, capped at 2,000 tokens: nine
+  calls, every one cut off while still reasoning, 41,391 tokens. Run 2,
+  capped at 6,000 tokens for two candidates: one cut off while reasoning; the
+  other finished and was refused for places, one placement where two are
+  wanted, with 17 claims; 22,754 tokens. Nothing was frozen and the frozen
+  six stand.
 - The six narrations were written by the team and verified by the grounding
   check exactly as a model's would be. The authorship is disclosed beside each
   one and in `README.md`; the label is about whether the claims trace to the
@@ -1126,30 +1168,44 @@ Carried from Tasks 3 to 3c; none is wrong about anything drawn.
 - The test page `tests/browser/pages/birdseye.html` sets sans-serif, so the
   eight picture-only renders are not in the app's body font; the play view
   and its two renders are.
-- The bar lies over the grass, so while it shows it can cover the bottom of
-  the pitch and a circle there; flags keep off it, circles and lines do not.
+- A short line between two circles that touch is not drawn at all, so where
+  a player carries the ball less than their own circle's width there is
+  nothing between the two circles to read. Settled in Task 5c, and it
+  replaced a line that ran backwards past its own start.
 
 #### For Task 6, the merge of `birds-eye` into `main`
 
-- **`main`'s Next first action and the submission checklist are stale.**
-  Prelude was submitted on 2026-11-19, and both still read as though it is
-  waiting to be: the next action points at item 2 of the checklist, and the
-  checklist says it is kept until submission. Fix both in the merge commit.
+- **The submission checklist goes in the merge commit.** Prelude was
+  submitted on 2026-11-19, and the checklist says it is kept until then and
+  deleted in the same commit. Task 5c brought this branch's Next first
+  action and the checklist's own rows up to date (items 1, 2, 3 and 5 done,
+  with the evidence; item 4 is Shawn's), so what the merge has to do is
+  delete the checklist, and carry item 4 into Open items if it is still
+  open. `main`'s copy of both is still the stale one.
 
 ## Next first action
 
-**On the `birds-eye` branch, Shawn's third phone test is next.** Task 5,
-lines that draw themselves and the browser suite for the play view, and
-Task 5b, what the second phone test found (the view fitted to the visible
+**The `birds-eye` branch is post-submission development, and the merge waits
+on Shawn.** `main` is the submitted state and the branch does not touch it:
+nothing on it reaches `main` or the deployed site until after the lab's
+review, and the merge then needs a new demo video and new slides, because the
+ones linked in `README.md` show the app without the play view. Shawn decides
+when. Open items, under "For Task 6", carries what the merge has to do.
+`main` is unchanged by the branch, so everything that follows in this section
+still describes `main`.
+
+**On the branch, Shawn's third phone test is the next thing to happen.**
+Task 5 (lines that draw themselves and the browser suite for the play view),
+Task 5b (what the second phone test found: the view fitted to the visible
 screen, a close button that never hides, back to close, and the new line
-style), are done and pushed; their record is Last task below. The first
-action is Shawn opening the view on his phone, served from this worktree
-as Last task gives it, with the browser's toolbars showing, and trying the
-close button and the back gesture. **Then Task 6, the merge of `birds-eye` into
-`main`, and only on Shawn's go-ahead**: nothing on the branch reaches `main`
-or the deployed site before he says so. Open items, under "For Task 6", carries
-what the merge has to do. `main` is unchanged by the branch, so everything
-that follows in this section still describes `main`.
+style) and Task 5c (amber for the play, the bar kept off it, short lines and
+the entry a refresh leaves) are done and pushed; Task 5c's record is Last
+task below and Tasks 5 and 5b are in
+`docs/history/tasks_5_and_5b_the_lines_and_the_visible_screen.md`. The test
+is Shawn opening the view on his phone, served from this worktree as Last
+task gives it, with the browser's toolbars showing, and trying the close
+button and the back gesture.
+
 **The app is finished for the demo, it claims only what the code does, the
 build checks it, and `README.md` is now the page a judge reads.** Every
 overclaiming line is gone, every line that describes the play is held to the
@@ -1160,13 +1216,14 @@ icon is hidden from a screen reader so a control is named by its label. CI
 runs both suites and the five gates on every push, and the smoke workflow
 checks the deployed site and the hosted API after every deploy.
 
-**The first action is item 2 of the submission checklist below.** Item 1 is
-done. Nothing in the app is waiting on a change; what is left is the four
-things only Shawn can do, in the order they have to happen.
+**The submission checklist below is Shawn's, and this branch does not touch
+it.** Items 1, 2, 3 and 5 are done, each with its evidence in the table;
+item 4, the check of the live API and the Orchestrate agent after the
+keepalive was turned on, is the one left, and only Shawn can do it.
 
-**Then the rest of Phase 7**, which `docs/history/the_plan_as_agreed.md`
-carries in full: Shawn records the film and finishes the deck, and Claude Code
-does a final recon from a fresh session.
+**The rest of Phase 7** is in `docs/history/the_plan_as_agreed.md`: the film
+and the deck are recorded as linked under item 5, and what is left there is a
+final recon from a fresh session.
 
 **Still open from Phase 5**, and unchanged by the README pass: Shawn listens
 to the six recordings, and the tuning pass that would follow if one of them is
@@ -1181,8 +1238,8 @@ three mean anything.
 | # | What | Who | Done when |
 | - | ---- | --- | --------- |
 | 1 | Export Bobalytics once, from User scope over the full lab period, and commit the CSV | Shawn | done on 2026-11-19: both CSVs are in `bob_sessions/`, and every row of its table has a figure; the export totals by day, so ten of them are day totals |
-| 2 | Make the repository public | Shawn | <https://github.com/sh4wnbk/prelude> opens signed out |
-| 3 | Turn `PRELUDE_KEEPALIVE` on, under Settings, Secrets and variables, Actions, Variables | Shawn | the variable reads `on`, and the keepalive workflow has a green run after it |
+| 2 | Make the repository public | Shawn | done: `gh repo view sh4wnbk/prelude --json visibility` answers `PUBLIC` |
+| 3 | Turn `PRELUDE_KEEPALIVE` on, under Settings, Secrets and variables, Actions, Variables | Shawn | done: `gh variable list` shows `PRELUDE_KEEPALIVE on`, set 2026-11-19 |
 | 4 | Check the live API and the Orchestrate agent after the flip | Shawn | `/health` answers without a cold wait, and the agent answers on both matches |
 | 5 | Add the demo video link to `README.md` | Shawn, or Claude Code given the link | done on 2026-11-19: the video and the slides are linked under the live demo link, both on Google Drive |
 
@@ -1192,176 +1249,122 @@ is what proves the keepalive works, so it comes after the flip rather than
 before it. The Bobalytics export is first because it is the one item whose
 timing is not Shawn's: it is taken once, at the end of the lab period.
 
-**Until item 3 is done**, the standing note at the top of Current state still
-applies: open `/health` by hand and wait for the ok before testing a tool,
-recording the demo or handing the URL to a judge.
+**Item 4 is what closes the standing note** at the top of Current state:
+until Shawn has checked that the keepalive wakes the service, open `/health`
+by hand and wait for the ok before testing a tool, recording the demo or
+handing the URL to a judge.
 
-## Last task: lines that draw themselves, the browser suite, and the second phone test (Tasks 5 and 5b, `birds-eye`)
+## Last task: amber is the play (Task 5c, `birds-eye`)
 
-**What Shawn asked for on 2026-11-28.** Each line growing from `location`
-to `end_location` over the shorter of 700 ms and the time to the next
-segment, its arrowhead when it completes, a segment's records one after
-another in record order and finished before the next segment; everything
-already spoken in full on opening, after a scrub and under reduced motion;
-the defender's X drawn on top at a duel; then the matrix (both matches by
-team_a, team_b and neutral by the narrator unset, Storyteller and Buddy,
-each opening the view at the start, mid-narration, paused and after the
-end) in Chromium and WebKit; the states (reduced motion, a slow network, a
-failed drawing file, a refresh, a closed and reopened tab); the drawing
-tests; the docs and the handoff.
+**What Shawn asked for on 2026-11-30.** Amber for every line (the object and
+actor paths, their arrowheads and the connecting line), for the current-line
+glow, the goal burst and the goal frame, for every listener, with the circles
+carrying the side instead: plain for the scoring side, an X for the other,
+amber fill for the listener's own side and chalk for everyone else, and chalk
+circles for a neutral listener; the flags keeping their side-tinted border.
+The bar never covering the play: while it shows, the pitch and its verge
+fitting in the space above it, with the grass still running under it. Short
+lines: after the clearance at both ends, a line shorter than its arrowhead
+drawn without the head, and no line at all where the two circles touch. A
+refresh replacing the history entry an open view left, so the first back
+after a refresh works. Then the handoff: this colour rule in place of the
+colour-by-side rule for lines, the branch recorded as post-submission
+development, the product direction recorded as planned and not built, one
+binding rule in `CLAUDE.md`, and the narration experiment of the same day.
 
-**What changed.** `app/web/birdseye.js` times every line of a segment when
-it is created, grows each one in `picture` and in a new `grow(ms)`, hides
-the arrowhead until the line is complete, keeps the time of the last still
-picture so a seek draws everything spoken in full, draws the same picture
-again with `{again: true}`, and draws circles with an X after plain ones.
-`app/web/birdseye-football.js` passes `grow` on and redraws with `again`.
-`app/web/play-view.js` grows the lines every frame while playing, stops them
-on a pause, redraws for the bar and the font with `again`, and hides the
-button when `play_segments.json` or `segment_timings.json` fails.
-`tests/browser/test_every_fan_opens_the_play_view.py` is new: the matrix,
-the states and the drawing in the view, in both engines.
-`tests/browser/test_birdseye.py` draws its finished pictures still, keeps a
-`PLAYED` helper for the pulse, and gains the drawing and duel tests;
-`tests/browser/test_the_play_view.py`'s `card` fixture takes reduced motion,
-a stored state and init scripts.
+**What changed.** `app/web/birdseye.js` takes `lineTone` in its plan, the one
+colour every line, arrowhead and burst takes whatever the mark's own tone is,
+and its `line` works out what the clearance leaves before it draws anything:
+it draws nothing where the two circles touch, leaves the arrowhead off a line
+shorter than the head, and gives the flags one segment to keep off, the start
+to the tip, which now holds the stroke as drawn.
+`app/web/birdseye-football.js` sets `lineTone` to amber and lights the goal
+frame with it, in place of the `goalTone` it worked out from the listener's
+side; its `surface` takes `below`, the pixels a control covers along the
+bottom of the box, and the fit keeps them clear, so the pitch and its verge
+sit above the bar while the view box, and the grass with it, still covers the
+whole surface. `app/web/play-view.js` answers `below` with the bar's height,
+replaces a history entry of the view's own on load, and draws the settled
+position again when the engine reports it (see What the work found).
+`tests/browser/test_birdseye.py` gains 15 (every line amber in each of
+the six slots, the circles for three listeners, and no arrowhead tip behind
+its line's start in each slot), and holds the burst and the frame to amber
+for all three listeners where it held them to the scoring side's colour;
+`tests/browser/test_the_play_view.py` gains 6 (the bar never covering the
+play at both sizes, and the refresh, in each engine) and measures the fit
+against what the bar leaves. `docs/HARNESS.md` carries both rows again, and
+the ten review renders in `docs/images/birdseye/` are drawn again, 8 of which
+changed: the two `buddy_scored` renders are a fan of the scoring side, whose
+lines were amber already.
 
 **Choices the spec left open.**
 
-1. A segment's lines share its time to the next segment equally: each takes
-   the shorter of 700 ms and that time divided by how many lines it has. The
-   last segment, with no next one, gives each 700 ms.
-2. A join is a line: it draws before its own record's line. A join too short
-   to show still has its share of the time, because the timing is set before
-   the picture's size is known.
-3. Circles, rings, bursts, flags and the pulse still appear as the segment
-   starts; only lines grow. A pause stops a line where it is, and playing on
-   continues it.
-4. The duel rule is general: every circle with an X is drawn above every
-   plain circle.
-5. "No expand button" on a failed drawing file reverses Task 4's choice to
-   leave the button disabled; Current state says so.
-6. The matrix runs each fan's four openings in order on one page, one test
-   per fan per engine. Mid-narration is a seek to 300 ms before the middle
-   segment and then playing past it; after the end is a seek to 400 ms
-   before the end and playing until the recording ends.
+1. The bar's pixels are kept out of the fit whether the bar shows or has
+   faded out, because its box is there either way. So the picture does not
+   resize, and a zoom is not put back, each time the bar hides 2 s after a
+   tap.
+2. The beat ring, the pulse and a flag's name, stem and border keep the
+   side's colour. The spec named the lines, the glow, the burst and the
+   frame.
+3. "The two circles touch" is the mark's own circle radius plus the radius of
+   whatever the line lands on, outlines included; the landing may be a ring,
+   which is what the clearance already aims at.
+4. A join keeps the rule it had, which drops it when the two circles are
+   closer than its own clearance at both ends. It has no arrowhead, so the
+   head rule does not reach it.
+5. The entry a refresh leaves is replaced with a null state rather than taken
+   away, because an entry cannot be taken away from inside the page. What
+   that fixes is the back after the view is opened again; see What the work
+   found.
 
 **What the work found.**
 
-1. The renderer's new `grow(ms)` first shadowed the file's `grow(box, by)`,
-   which places flags, so every flag in the play view came back unplaced.
-   The play view's flag tests caught it, and the inner one is `growTo`.
-2. A line that ends on a circle is stopped outside it, so a line's full
-   length depends on which circles are drawn: a circle drawn later at its end
-   shortens it. The drawing tests read a line's full length at the same time
-   as its growth.
-3. When a segment's lines share all of its time, the last one completes
-   exactly as the next segment starts, so the rule holds by the time the next
-   segment starts, which is how Current state words it.
-4. WebKit reports `ended` a moment before `paused` and settles the position
-   as it pauses, so the after-the-end opening waits for both.
-5. Current state said nine files in `tests/browser/` where ten were
-   committed; it now says eleven.
-6. The first CI run failed 19 of the new file's WebKit tests: Playwright's
-   waits poll on animation frames by default, and headless WebKit on the
-   runner gives them slowly, so a recording that played its last 400 ms and
-   stopped was never seen playing, and a line's growth was never caught half
-   way. The waits that matter poll on a timer, and the part-drawn test pauses
-   from inside the page on a 5 ms timer. Locally WebKit also answers a seek
-   with the position asked for and settles on a slightly different one (and
-   `ended` with it) about 100 ms later, and reports an earlier position as it
-   pauses; the tests wait for a seek to finish and for the position to hold,
-   and `grow` never takes back what a line has drawn.
-7. The second CI run failed the part-drawn test in WebKit on both matches:
-   the line was not on the surface at all. The view drew a newly started
-   segment only on an animation frame, so when play and pause both came
-   before the runner's next frame, the paused view lacked that segment. That
-   was the app's fault, not the test's: on a pause the view now draws the
-   picture at the pause time when a segment has started since the last
-   frame, and otherwise brings the growing lines up to that time. The test's
-   assertion is unchanged.
-8. The third CI run, 46222771191 on `c5e65ba`, failed the same test in
-   WebKit on both matches, `2 failed, 431 passed`. The fix in item 7 held:
-   the paused view matched the pause time. The test's premise did not: on
-   the runner's WebKit the pause aimed at half way through the line landed
-   past its end, at 1.063 of its draw on 3750191 and 1.051 on 3869685, so the
-   line was full and its arrowhead shown. A real pause cannot be made to land
-   half way through a 700 ms line there. The view now takes a time directly,
-   `Prelude.playViewPausedAt(ms)`, which draws what a pause at `ms` draws
-   (the pause handler calls the same function) and leaves the recording
-   alone. The part-drawn test gives it the line's start plus half its draw
-   and keeps the assertion, 0 < grown < 1 with the arrowhead hidden, and
-   then the end of its draw, full with the arrowhead. A separate test,
-   `test_a_real_pause_shows_the_picture_at_the_pause_time`, plays and pauses
-   the recording for real and holds the line to where the pause landed,
-   clamped to none and full, with the arrowhead shown exactly when it is
-   full, and then plays on until it completes.
+1. The entry a refresh leaves behind is not a dead back press, as Task 5b's
+   Found, not fixed had it. The stack is unchanged by the refresh, so a back
+   from it lands where it did before. What breaks is the next opening: the
+   view pushes a second entry on top of the one the refresh left, and the
+   back from there lands on an entry whose state is still the view's, which
+   the view reads as not its own to close, so the back does nothing.
+   Replacing the state on load is what makes that back close the view, and
+   the test opens, reloads, opens again and goes back.
+2. Dropping a line where the two circles touch takes five lines out of the
+   six finished pictures, all of them in 1986: two in `buddy_conceded`, one
+   in `buddy_scored` and two in `storyteller_neutral`. They are Maradona's
+   short carries at the Beardsley duel, which are exactly the lines Task 5b
+   listed as running backwards past their own start.
+3. The headless case fires as well. Over every segment start at 844 by 390,
+   3 of 1986 `buddy_conceded`'s lines and 1 of `storyteller_neutral`'s lose
+   their arrowhead; at 300 by 240, where the marks keep their screen size on
+   a smaller pitch, 19 across the three 1986 slots do.
+4. The burst takes its colour from its mark in the renderer, so amber for the
+   burst had to come from the plan rather than from the adapter's
+   `goalTone`; the frame now takes the same value and `goalTone` is gone.
+5. Keeping the bar's pixels out of the fit changes the scale the fit test
+   expects: at 844 by 390 the bar covers 56 px, so the pitch is 477 px long
+   where it was 557. The test reads the covered pixels off the page rather
+   than writing 56 down.
+6. `test_after_a_scrub_every_spoken_line_is_full_in_the_first_picture` failed
+   in WebKit on 1986, in the first full run of the branch's browser files
+   after the colour change and for a reason the change does not touch: Task 5
+   listed the same test failing once in Chromium and guessed at a frame that
+   reads the new position before the seek is reported. The guess was right.
+   The view drew its still picture on `seeking`, where an engine may still
+   report the position the recording is leaving, and the correction came from
+   the next animation frame, which draws a growing picture: the run caught
+   the picture at 22524 ms with the segment that started at 22300 ms drawn
+   0.745 of the way rather than full. The view now draws the settled position
+   again on `seeked`, and no frame draws while the recording is seeking, so a
+   scrub draws every line spoken by the time it landed on in full, which is
+   what Current state says a seek does. The test is unchanged.
 
-**Task 5b: what the second phone test found, asked for on 2026-11-29.**
-Fit the view to the visible screen, the visual viewport, with dvh and svh
-as fallback, so browser toolbars never push it off screen; a close button
-that never hides, inside the insets in both orientations, with a 44 by
-44 px target on a solid dark background; back to close, with one history
-entry pushed on opening and taken away by any other close; and the line
-style after a reference GIF Shawn shared, with the growth left as it is.
-
-**What changed in Task 5b.** `app/web/play-view.js` sets the view's box
-from `window.visualViewport` on opening and on its `resize` and `scroll`,
-and clears it on closing; it pushes `{preludePlayView: true}` on opening,
-closes on a `popstate` that leaves it, and calls `history.back()` when
-closed any other way. `app/web/play-view.css` gives the view `100svh` then
-`100dvh` in place of `inset: 0`, and the close button a solid `#101319`
-background above the rest. `app/web/index.html` does the same for the
-frame while the view is open, from its own visual viewport.
-`app/web/birdseye.js` sizes lines from the short side, adds round caps, the
-larger solid head, proportional dashes and the glow on the current
-segment's lines, hides a line not yet started, and keeps flags off a line's
-stroke as drawn. The ten review renders in `docs/images/birdseye/` are drawn
-again by `scripts/render_birdseye.py` with the new lines. Current state
-carries each rule.
-
-**Choices Task 5b left open.**
-
-1. The width's share is 1.2% exactly, so 4.68 px at 390 rather than 5; the
-   floor of 4 px applies below a short side of 334 px.
-2. Dashes 2.2 and gaps 2.6 times the width, because a round cap adds half
-   a width at each end of a dash: what shows is about 3.2 and 1.6.
-3. The glow is a copy twice the width at 60% opacity under the blur the
-   circles already use, and it grows with its line.
-4. Rings and the pulse keep their 2 px stroke; the spec named lines.
-5. The shell fits its frame to its own visual viewport as well as the card
-   fitting the view to its own, because inside the shell the card's visual
-   viewport is only ever the frame.
-6. Closing by Escape and by leaving full screen take the history entry away
-   as the button does.
-
-**What Task 5b found.**
-
-1. Thicker lines broke `test_no_flag_meets_a_line_a_node_or_a_flag` on 1986
-   `storyteller_neutral` at "Butcher": a line shorter than its stop and its
-   head runs backwards past its start, and flags kept off only the start to
-   the tip. Flags now keep off the stroke as drawn too. The folded line
-   itself is listed below.
-2. In headless Chromium and WebKit the visual viewport is the window, so the
-   plain check at 414 by 715 passes on the old code as well. The test that
-   fails on the old code, and passes now, stubs a visual viewport 715 tall
-   in a window 896 tall; the shell has its own such test. Run against the
-   committed view and shell, 16 of the 18 new view and shell tests failed;
-   the 2 that passed are that plain check, in each engine.
-
-**The evidence.** At the start, on a clean tree at `137e5c7`: `2184 passed`
-and all five gates at exit 0. At the end of the work before item 8:
-`2184 passed`, all five gates at exit 0, and the browser suite `433 passed`.
-For item 8, at the start on a clean tree at `c5e65ba`: `2184 passed` and all
-five gates at exit 0. The three bird's-eye browser files
-(`tests/browser/test_birdseye.py`, `tests/browser/test_the_play_view.py` and
-`tests/browser/test_every_fan_opens_the_play_view.py`), in Chromium and
-WebKit, `282 passed`. By file, from `pytest tests/browser --collect-only`,
-437 in all:
+**The evidence.** At the start, on a clean tree at `ea1734e`: `2184 passed`
+and all five gates at exit 0. At the end: `2184 passed`, all five gates at
+exit 0, and the browser suite `483 passed in 1197.43s`. By file, from
+`pytest tests/browser --collect-only`, 483 in all:
 
 | File | Collected |
 | ---- | --------- |
-| `tests/browser/test_birdseye.py` | 105 |
+| `tests/browser/test_birdseye.py` | 127 |
 | `tests/browser/test_every_fan_opens_the_play_view.py` | 70 |
 | `tests/browser/test_every_screen.py` | 14 |
 | `tests/browser/test_sharing.py` | 8 |
@@ -1370,84 +1373,44 @@ WebKit, `282 passed`. By file, from `pytest tests/browser --collect-only`,
 | `tests/browser/test_the_first_load.py` | 19 |
 | `tests/browser/test_the_label_waits.py` | 10 |
 | `tests/browser/test_the_launch_screen.py` | 63 |
-| `tests/browser/test_the_play_view.py` | 107 |
+| `tests/browser/test_the_play_view.py` | 131 |
 | `tests/browser/test_the_player_works.py` | 12 |
 
-The new file's 70 are 35 in each engine. No tracked file changed by the run.
-CI for item 8 is the CI workflow's push run on `birds-eye` for the commit
-titled "birdseye: the part-drawn test gives the view a time directly". The
-three runs before it failed: 46213968637 on `a92dde1`, 46217491543 on
-`4f02329` and 46222771191 on `c5e65ba`, as items 6, 7 and 8 above record.
-
-For Task 5b, at the start on a clean tree at `0fc9b01`: `2184 passed` and
-all five gates at exit 0. At the end: `2184 passed`, all five gates at exit
-0, and the browser suite `462 passed`. By file, from
-`pytest tests/browser --collect-only`, 462 in all:
-
-| File | Collected |
-| ---- | --------- |
-| `tests/browser/test_birdseye.py` | 112 |
-| `tests/browser/test_every_fan_opens_the_play_view.py` | 70 |
-| `tests/browser/test_every_screen.py` | 14 |
-| `tests/browser/test_sharing.py` | 8 |
-| `tests/browser/test_the_accessible_names.py` | 9 |
-| `tests/browser/test_the_fan_hears_their_own.py` | 20 |
-| `tests/browser/test_the_first_load.py` | 19 |
-| `tests/browser/test_the_label_waits.py` | 10 |
-| `tests/browser/test_the_launch_screen.py` | 63 |
-| `tests/browser/test_the_play_view.py` | 125 |
-| `tests/browser/test_the_player_works.py` | 12 |
-
-`tests/browser/test_birdseye.py` gains 7 (the style for each of the six
-slots, and the 4 px floor), in Chromium only like the rest of that file;
-`tests/browser/test_the_play_view.py` gains 18, 9 in each engine. No
-tracked file changed by the run. CI for Task 5b is the CI workflow's push
-run on `birds-eye` for the commit titled "birdseye: the view fits the
-visible screen, back closes it, and the lines are wider".
-
-**Serving it for the phone.** From the worktree, the suite's own handler,
-which answers byte ranges as GitHub Pages does, bound to every interface on
-port 8000:
-
-```
-.\.venv\Scripts\python.exe -c "import socketserver, pathlib, sys; sys.path.insert(0, '.'); from tests.browser import server as s; srv = s.Server.__new__(s.Server); srv.directory = pathlib.Path('app/web'); srv.plan = s.Plan(); socketserver.ThreadingTCPServer.__init__(srv, ('0.0.0.0', 8000), s.Handler); print('serving app/web on port 8000', flush=True); srv.serve_forever()"
-```
-
-The phone opens `http://<this machine's address on the network>:8000/index.html`.
-Windows may ask to let Python through the firewall the first time.
+`tests/browser/test_birdseye.py` gains 15, in Chromium only like the rest of
+that file; `tests/browser/test_the_play_view.py` gains 6, 3 in each engine.
+Both of the new play view tests were run against the code before this task
+and failed: the bar test on both engines at 844 by 390, with six things drawn
+reaching into the bar, and the refresh test on both engines, where the entry
+the refresh left still read as the view's. No tracked file changed by the
+run. `scripts/render_birdseye.py` drew the ten review renders again and 8 of
+them changed. CI for this task is the CI workflow's push run on `birds-eye`
+for the commit titled "birdseye: amber is the play, and the bar never covers
+it".
 
 **Found, not fixed.**
 
-- A line that ends on a circle shortens when a later segment draws a circle
-  at its end. That was so before Task 5; growth now makes the moment visible.
-- The phone test of the drawing has not happened; Playwright's WebKit is
-  still not Safari on an iPhone, and the openings in the matrix are a
-  Playwright tap.
-- One local run of the three bird's-eye files, made while the unit suite's
-  gates were still running beside it, failed
-  `test_after_a_scrub_every_spoken_line_is_full_in_the_first_picture` once,
-  in Chromium on 3750191: the first picture after the scrub had a spoken
-  line not full. It then passed 16 times, alone and in the whole file, and
-  in the clean run above. Neither the test nor the seek path changed in
-  item 8. A frame that reads the new position before the seek is reported
-  could draw that picture growing rather than still; that is a guess, not
-  a finding, and it was not chased.
+- The phone test of the drawing has not happened. Playwright's WebKit is not
+  Safari on an iPhone, and the openings in the matrix are a Playwright tap.
+- A line that ends on a circle still shortens when a later segment draws a
+  circle at its end. That was so before Task 5; a line that shortens past
+  nothing is now dropped rather than drawn backwards.
 - The review images in `docs/images/birdseye/` are rendered under reduced
-  motion, so they show every line in full; Task 5b drew them again with the
-  new line style.
-- A line shorter than its stop and its arrowhead (a short line onto a
-  circle) puts its tip behind its start, so its stroke runs backwards past
-  the start and the head points at the target from the far side; it shows
-  near Beardsley in the 1986 `storyteller_neutral` renders. It was so
-  before Task 5b; the larger head makes it plainer. Flags now keep off it.
-- Headless WebKit is not Safari with toolbars: the toolbar case is held
-  with a stubbed visual viewport, and the third phone test is what shows it
-  on an iPhone.
-- A refresh with the view open leaves its history entry behind; the view
-  comes back closed, and one back after the refresh changes nothing a fan
-  can see.
+  motion, so every line in them is full; the two play-view renders are taken
+  mid-play, so the current segment's line is caught part drawn.
 - The glow is held as present on the current segment's lines and absent on
-  earlier ones, and wider than the line; how soft it looks is not tested.
+  earlier ones, amber and wider than the line; how soft it looks is not
+  tested.
+- The standing note at the top of Current state is written as "until
+  `PRELUDE_KEEPALIVE` reads `on`", and the variable now reads `on`. The note
+  is left as it is because item 4 of the submission checklist, Shawn's check
+  that the keepalive wakes the service, has not happened; opening `/health`
+  by hand is never wrong, and the checklist now says item 4 is what closes
+  the note.
+- The submission checklist is kept, although the branch's standing
+  constraints say `main` is the submitted state and the checklist says it is
+  deleted once Prelude is submitted. Deleting it is Shawn's call, and item 4
+  is still open.
+
 ## History
 
 `docs/history/` holds every task record before the one above, unchanged.
@@ -1456,6 +1419,8 @@ decision now lives.
 
 | File | What is in it |
 | ---- | ------------- |
+| `docs/history/tasks_5_and_5b_the_lines_and_the_visible_screen.md` | lines that draw themselves, the browser matrix for every fan and every state, and what the second phone test found: the view fitted to the visible screen, a close button that never hides, back to close, and the wider line style |
+| `docs/history/task_4b_what_the_phone_test_found.md` | what the first phone test found: the rotation taken out, the pitch fitted to its own box either way up, the zoom, the join, and the shell's padding and bezel dropped while the view is open |
 | `docs/history/task_4_the_button_and_the_play_view.md` | the button and the play view: the dialog, one playback, the bar, the CSS rotation Task 4b took out and the pitch above the bar it replaced |
 | `docs/history/tasks_3_3b_and_3c_the_renderer.md` | the renderer and the football adapter, the picture as designed and making it read: the two scripts, the test page, the eight renders, the recipient drawn for a completed pass and the deviations agreed with Shawn |
 | `docs/history/task_2_the_segment_timings.md` | when each segment is spoken: the alignment script, its three deviations, the timings file and the test that needs no audio tools |

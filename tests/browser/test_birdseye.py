@@ -18,6 +18,11 @@ What is held, for every slot of both matches:
   circle for its recipient and an incomplete one none, every 2022 pass starts
   at its passer's circle, and the frame, the sides and the colours follow the
   records, with the 1986 shot and Butcher's Dribbled Past as literals;
+* amber is the play: in every slot every line, arrowhead, glow and burst is
+  amber, and the goal frame with them, while a circle is plain for the
+  scoring side and crossed for the other, filled amber for the listener's own
+  side and chalk for everyone else, so a neutral listener gets chalk circles;
+* no arrowhead tip lies behind its line's start, in any slot;
 * one flag per named player, its text the slot's `names` with no digit, and
   no flag meeting a line, a node or another flag, finished or at any segment
   start; Di María's flag at "set up Di María";
@@ -350,23 +355,21 @@ def test_the_1986_shot_runs_into_the_net_to_a_larger_burst(mount):
     assert len(line) == 1 and line[0]["tip"] == [120.0, 41.7]
 
 
-@pytest.mark.parametrize("listener,expected", [
-    ("Argentina", "amber"), ("England", "chalk"), (None, "chalk"),
-])
-def test_the_burst_and_the_goal_frame_take_the_scoring_sides_colour(
-    mount, listener, expected,
+@pytest.mark.parametrize("listener", ["Argentina", "England", None])
+def test_the_burst_and_the_goal_frame_are_amber_for_every_listener(
+    mount, listener,
 ):
     page = mount("3750191", "storyteller_neutral", listener=listener)
     amber, chalk = page.evaluate(TONES)
-    tone = amber if expected == "amber" else chalk
     times = starts("3750191", "storyteller_neutral")
     page.evaluate(DRAWN, times[0])
     before = page.evaluate(FRAMES)
     assert not before["left"]["lit"] and not before["right"]["lit"]
+    assert before["right"]["stroke"] != amber
     drawn = page.evaluate(DRAWN, times[-1])
-    assert [n["tone"] for n in drawn["nodes"] if n["kind"] == "burst"] == [tone]
+    assert [n["tone"] for n in drawn["nodes"] if n["kind"] == "burst"] == [amber]
     frames = page.evaluate(FRAMES)
-    assert (frames["right"]["stroke"], frames["right"]["lit"]) == (tone, True)
+    assert (frames["right"]["stroke"], frames["right"]["lit"]) == (amber, True)
     assert frames["left"]["lit"] is False
 
 
@@ -913,9 +916,13 @@ LINE_STYLE = """() => {
                  width: Math.hypot(p[1][0] - p[2][0], p[1][1] - p[2][1]) * k,
                  fill: head.getAttribute('fill')};
       }
+      const body = g.querySelector('line:not([data-under]):not([data-glow])');
+      const tip = (g.getAttribute('data-tip') || '').split(' ').map(Number);
+      const from = [Number(body.getAttribute('x1')), Number(body.getAttribute('y1'))];
       return {step: Number(g.getAttribute('data-step')), kind: g.getAttribute('data-line'),
               opacity: Number(g.getAttribute('opacity')),
-              over: stroke(g.querySelector('line:not([data-under]):not([data-glow])')),
+              span: Math.hypot(tip[0] - from[0], tip[1] - from[1]) * k,
+              over: stroke(body),
               under: stroke(g.querySelector('line[data-under]')),
               glow: stroke(g.querySelector('line[data-glow]')),
               head: shape};
@@ -942,6 +949,10 @@ def check_line_style(seen, current):
         else:
             assert over["dash"] == [], line
         if line["kind"] == "join":
+            assert line["head"] is None, line
+        elif line["span"] < HEAD_TIMES * width - 0.01:
+            # What the clearance left is shorter than the arrowhead, so the
+            # line is drawn without one rather than pointing back at itself.
             assert line["head"] is None, line
         else:
             head = line["head"]
@@ -981,4 +992,82 @@ def test_a_line_is_never_under_4_px(mount):
     seen = page.evaluate(LINE_STYLE)
     assert seen["short"] == 240 and LINE_SHARE * 240 < LINE_MIN
     check_line_style(seen, drawn["current"])
+    assert page.errors == []
+
+
+# --- amber is the play -------------------------------------------------------
+
+
+@pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
+def test_every_drawn_line_is_amber(mount, match_id, slot):
+    """Every line, arrowhead and glow is amber, whoever is listening, and so
+    are the burst and the goal frame once the Shot is drawn."""
+    page = mount(match_id, slot)
+    amber, chalk = page.evaluate(TONES)
+    seen = None
+    for ms in starts(match_id, slot):
+        drawn = page.evaluate(DRAWN, ms)
+        seen = page.evaluate(LINE_STYLE)
+        for line in seen["lines"]:
+            assert line["over"]["stroke"] == amber, (ms, line)
+            if line["head"]:
+                assert line["head"]["fill"] == amber, (ms, line)
+            if line["glow"]:
+                assert line["glow"]["stroke"] == amber, (ms, line)
+        bursts = [node["tone"] for node in drawn["nodes"] if node["kind"] == "burst"]
+        assert set(bursts) <= {amber}, ms
+    assert seen["lines"]
+    assert [node["tone"] for node in drawn["nodes"] if node["kind"] == "burst"] == [amber]
+    frames = page.evaluate(FRAMES)
+    assert (frames["right"]["stroke"], frames["right"]["lit"]) == (amber, True)
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("listener", ["Argentina", "England", None])
+def test_the_circles_carry_the_side_and_the_lines_stay_amber(mount, listener):
+    """A circle is plain for the scoring side and crossed for the other, and
+    filled amber for the listener's own side and chalk for everyone else; a
+    neutral listener gets chalk circles. The lines are amber either way."""
+    records = SEGMENTS["matches"]["3750191"]["records"]
+    scorer = records[the_goal("3750191")]["team"]
+    page = mount("3750191", "storyteller_neutral", listener=listener)
+    amber, chalk = page.evaluate(TONES)
+    drawn = page.evaluate(DRAWN, starts("3750191", "storyteller_neutral")[-1])
+    dots = [node for node in drawn["nodes"] if node["kind"] == "dot"]
+    assert dots
+    sides = set()
+    for dot in dots:
+        team = records[dot["id"]]["team"]
+        sides.add(team)
+        assert dot["crossed"] == ("false" if team == scorer else "true"), dot
+        wanted = amber if listener and team == listener else chalk
+        assert dot["tone"] == wanted, dot
+    assert sides == {"Argentina", "England"}
+    lines = page.evaluate(LINE_STYLE)["lines"]
+    assert lines and {line["over"]["stroke"] for line in lines} == {amber}
+
+
+@pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
+def test_no_arrowhead_tip_lies_behind_its_lines_start(mount, match_id, slot):
+    """What the clearance leaves at both ends is what is drawn: a line
+    shorter than its arrowhead is drawn without one, and where the two
+    circles touch no line is drawn, so no tip is ever behind its own start.
+    The surface is laid out across at 844 by 390, where a mark's point is its
+    point on the pitch."""
+    page = mount(match_id, slot)
+    marks = {mark["id"]: mark for mark in page.evaluate("() => window.__view.marks")}
+    checked = 0
+    for ms in starts(match_id, slot):
+        drawn = page.evaluate(DRAWN, ms)
+        for line in drawn["lines"]:
+            if line["kind"] == "join":
+                continue
+            to = marks[line["id"]]["line"]["to"]
+            x1, y1 = line["segment"][0], line["segment"][1]
+            towards = (to[0] - x1, to[1] - y1)
+            along = (line["tip"][0] - x1, line["tip"][1] - y1)
+            forward = towards[0] * along[0] + towards[1] * along[1]
+            assert forward > 0, (ms, line["id"], line["tip"], to)
+            checked += 1
+    assert checked
     assert page.errors == []

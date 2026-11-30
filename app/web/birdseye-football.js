@@ -31,9 +31,11 @@
  * keeps its true shape, one scale on both axes, and is drawn as large as its
  * box allows with a verge of grass beyond the lines, 3.5 units behind each
  * goal line and 2 beyond each touchline; the grass fills the rest of the box
- * edge to edge. The box is watched with a ResizeObserver: wider than tall,
- * the pitch runs left to right; taller than wide, it runs top to bottom, the
- * scoring side attacking upwards. That is the axes swapped in `place`, not a
+ * edge to edge. `below`, the pixels a control covers along the bottom, is
+ * kept out of the fit, so the pitch and its verge sit above the play view's
+ * bar while the grass still runs under it. The box is watched with a
+ * ResizeObserver: wider than tall, the pitch runs left to right; taller than
+ * wide, it runs top to bottom, the scoring side attacking upwards. That is the axes swapped in `place`, not a
  * rotation, so the text stays upright.
  *
  * **Zoom.** `zoomTo(k, unit, pixel)` shows the pitch k times larger with the
@@ -46,12 +48,13 @@
  * (120 - x, 80 - y). The scoring side is the team of the one Shot whose
  * outcome is Goal; anything other than exactly one such Shot throws.
  *
- * **Sides.** The scoring side's circles are plain and the other side's carry
- * an X. The listener's side is amber and everything else is chalk white; a
- * neutral listener, `null`, gets no amber. The burst glows in the scoring
- * side's colour, and once the Shot is drawn its goal frame is drawn in that
- * colour too, so both are amber only when the listener is on the scoring
- * side. Nothing in the repo records a team's colours, so none are used.
+ * **Sides and colour.** Amber is the play: every line, every arrowhead, the
+ * burst and, once the Shot is drawn, its goal frame are amber for every
+ * listener. The circles carry the side instead: the scoring side's are
+ * plain and the other side's carry an X, and a circle is filled amber for
+ * the listener's own side and chalk white for everyone else, so a neutral
+ * listener, `null`, gets chalk circles. A flag keeps its side-tinted
+ * border. Nothing in the repo records a team's colours, so none are used.
  *
  * **Names.** One flag per player in the slot's `names`, showing the words the
  * narration used for that player, from the segment `flag_from` gives. A
@@ -222,7 +225,9 @@
       marks: marks,
       flags: flags,
       goal: goal,
-      goalTone: toneFor(scorer, listenerTeam),
+      // Amber is the play: every line, arrowhead and burst, and the scoring
+      // side's goal frame once the Shot is drawn, whoever is listening.
+      lineTone: AMBER,
     };
   }
 
@@ -248,7 +253,9 @@
   }
 
   // The surface, which lays the pitch out for its box and keeps a zoom.
-  function surface(svg) {
+  // `below` answers the pixels a control covers along the bottom of the box,
+  // which the fit keeps clear.
+  function surface(svg, below) {
     svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
     var ground = add(svg, "g", { "data-layer": "surface" });
     var grass = add(ground, "g", { "data-grass": "" });
@@ -324,8 +331,10 @@
       });
     }
 
-    // The view box that shows the whole pitch and its verge, centred, at the
-    // SVG's own aspect, one scale on both axes.
+    // The view box that shows the whole pitch and its verge, centred in
+    // what the bottom control leaves, at the SVG's own aspect, one scale on
+    // both axes. The box still covers the whole SVG, so the grass runs under
+    // the control; only the pitch and its verge are held above it.
     function fit(px) {
       var needW = (down ? HEIGHT + 2 * VERGE_SIDE : WIDTH + 2 * VERGE_END);
       var needH = (down ? WIDTH + 2 * VERGE_END : HEIGHT + 2 * VERGE_SIDE);
@@ -333,9 +342,10 @@
       if (!px.w || !px.h) {
         return { x: centre[0] - needW / 2, y: centre[1] - needH / 2, w: needW, h: needH };
       }
-      var unit = Math.max(needW / px.w, needH / px.h);
+      var clear = Math.max(1, px.h - Math.max(0, Math.min(below(), px.h - 1)));
+      var unit = Math.max(needW / px.w, needH / clear);
       var w = px.w * unit, h = px.h * unit;
-      return { x: centre[0] - w / 2, y: centre[1] - h / 2, w: w, h: h };
+      return { x: centre[0] - w / 2, y: centre[1] - clear * unit / 2, w: w, h: h };
     }
 
     function stripes(box) {
@@ -405,7 +415,8 @@
   // asked again each time a picture is drawn.
   function mount(svg, data, matchId, slot, listenerTeam, options) {
     var made = plan(data, matchId, slot, listenerTeam || null);
-    var ground = surface(svg);
+    var ground = surface(svg, (options && options.below) ||
+                              function () { return 0; });
     made.keepOut = (options && options.keepOut) || function () { return []; };
     made.place = ground.place;
     var frames = ground.frames;
@@ -426,7 +437,7 @@
       var scored = answer.drawn.indexOf(made.goal) >= 0;
       ["left", "right"].forEach(function (end) {
         var lit = scored && end === target;
-        frames[end].setAttribute("stroke", lit ? made.goalTone : LINES);
+        frames[end].setAttribute("stroke", lit ? made.lineTone : LINES);
         frames[end].setAttribute("stroke-width", lit ? "0.8" : "0.35");
         if (lit) frames[end].setAttribute("data-highlighted", "");
         else frames[end].removeAttribute("data-highlighted");

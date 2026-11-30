@@ -67,6 +67,14 @@ another name. Code that needs moments should be written against the interface
 and left waiting for it. If a task appears to require moment detection, flag the
 collision instead of building it.
 
+## The bird's-eye code carries no vendor
+
+The bird's-eye view depends on no IBM service and on no single data feed or
+audio source. It reads play records through a sport adapter and timing through
+the segment contract, and nothing else: a change that reaches past either, to
+a vendor's API, a named feed or one voice, goes behind the adapter or the
+contract instead, or stops and asks.
+
 ## Docs describe only code that exists
 
 Every document in this repo (`README.md`, `HANDOFF.md`, anything in `docs/`)

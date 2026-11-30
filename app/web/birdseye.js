@@ -19,13 +19,16 @@
  *                  latest circle
  *   pulse          a ring that grows and fades where a step ends
  *
- * `create(svg, {steps, marks, flags, keepOut, place})`. `steps` are the
- * start times of the steps, in milliseconds and in order. A mark is {id,
- * step, at, tone, crossed, actor, ring, line, end, join}, with `line` null or
- * {to, dashed, burst}, `end` null or {actor, tone, crossed} and `join` null or
- * a point. A flag is {actor, text, tone, fromStep}. `keepOut`, optional, is a
- * function answering boxes {x, y, w, h} in screen pixels from the surface's
- * top left, where a control sits over the surface and no flag may go.
+ * `create(svg, {steps, marks, flags, lineTone, keepOut, place})`. `steps`
+ * are the start times of the steps, in milliseconds and in order. A mark is
+ * {id, step, at, tone, crossed, actor, ring, line, end, join}, with `line`
+ * null or {to, dashed, burst}, `end` null or {actor, tone, crossed} and
+ * `join` null or a point. A flag is {actor, text, tone, fromStep}.
+ * `lineTone`, optional, is the one colour every line, arrowhead and burst
+ * takes, whatever the mark's own tone; without it each takes its mark's own.
+ * `keepOut`, optional, is a function answering boxes {x, y, w, h} in screen
+ * pixels from the surface's top left, where a control sits over the surface
+ * and no flag may go.
  * `place`, optional, turns a mark's point into a point on the surface; it is
  * how the adapter lays the same marks out either way up, and the text stays
  * upright because only points are turned.
@@ -38,7 +41,9 @@
  * and wide; a dashed line has the same width, and its dashes and gaps are
  * multiples of it. Every line, ring and circle has a thin dark outline. A
  * line that ends on a drawn circle or ring stops at its radius plus 4px, so
- * the arrowhead sits outside it.
+ * the arrowhead sits outside it. What is left after the clearance at both
+ * ends is what is drawn: shorter than the arrowhead, the line is drawn
+ * without one, and where the two circles touch no line is drawn at all.
  *
  * **The current step** is the latest step started that has at least one
  * mark: a step with none never becomes current. `picture(ms)` answers
@@ -177,6 +182,9 @@
     var marks = plan.marks;
     var flags = plan.flags || [];
     var keepOut = plan.keepOut || function () { return []; };
+    // The one colour every line, arrowhead and burst takes; without it each
+    // takes its mark's own tone.
+    var lineTone = plan.lineTone || null;
     var place = plan.place || function (point) { return point; };
     var prefix = "birdseye" + (made += 1) + "-";
 
@@ -362,7 +370,8 @@
                        tone: mark.end.tone, crossed: mark.end.crossed });
         }
         if (mark.line && mark.line.burst) {
-          nodes.push({ kind: "burst", at: p.to, mark: mark, tone: mark.tone });
+          nodes.push({ kind: "burst", at: p.to, mark: mark,
+                       tone: lineTone || mark.tone });
         }
       });
       nodes.forEach(function (node) {
@@ -428,45 +437,56 @@
         });
       }
 
+      // A line from the mark's circle to its end, stopped outside whatever
+      // circle or ring it ends on. What the clearance leaves is what is
+      // drawn: where the two circles touch there is nothing between them, so
+      // no line is drawn, and a line shorter than its arrowhead is drawn
+      // without one rather than pointing back at its own start.
       function line(mark) {
         var p = at[mark.id];
-        var g = group("paths", mark, { "data-line": mark.line.dashed ? "actor" : "object" });
+        var tone = lineTone || mark.tone;
         var x1 = p.at[0], y1 = p.at[1];
         var x2 = p.to[0], y2 = p.to[1];
         var stop = 0;
-        if (!mark.line.burst) {
-          var onto = landing(p.to);
-          if (onto) {
-            stop = onto.r + CLEARANCE * u;
-            x2 = onto.at[0];
-            y2 = onto.at[1];
-          }
+        var mine = (radius.dot + RIM) * u;
+        var onto = mark.line.burst ? null : landing(p.to);
+        if (onto) {
+          stop = onto.r + CLEARANCE * u;
+          x2 = onto.at[0];
+          y2 = onto.at[1];
         }
         var dx = x2 - x1, dy = y2 - y1;
-        var length = Math.sqrt(dx * dx + dy * dy) || 1;
-        var ux = dx / length, uy = dy / length;
-        var tipX = x2 - ux * stop, tipY = y2 - uy * stop;
-        g.setAttribute("data-tip", tipX + " " + tipY);
+        var span = Math.sqrt(dx * dx + dy * dy);
+        if (onto && span <= mine + onto.r) return;
+        var left = span - stop;
+        if (!(left > 0)) return;
+        var ux = dx / span, uy = dy / span;
+        var tipX = x1 + ux * left, tipY = y1 + uy * left;
         var head = HEAD_TIMES * linePx * u;
-        var baseX = tipX - ux * head, baseY = tipY - uy * head;
-        var strokes = stroke({ node: g, tone: mark.tone }, x1, y1, baseX, baseY,
+        var headed = left >= head;
+        var baseX = headed ? tipX - ux * head : tipX;
+        var baseY = headed ? tipY - uy * head : tipY;
+        var g = group("paths", mark, { "data-line": mark.line.dashed ? "actor" : "object" });
+        g.setAttribute("data-tip", tipX + " " + tipY);
+        var strokes = stroke({ node: g, tone: tone }, x1, y1, baseX, baseY,
                              mark.line.dashed, mark.step);
-        var side = HEAD_TIMES * linePx * u / 2;
-        var head = g.appendChild(el("polygon", {
-          points: [
-            tipX + "," + tipY,
-            (baseX - uy * side) + "," + (baseY + ux * side),
-            (baseX + uy * side) + "," + (baseY - ux * side),
-          ].join(" "),
-          fill: mark.tone, stroke: OUTLINE, "stroke-width": RIM * u,
-          "stroke-linejoin": "round", "data-head": "",
-        }));
-        grows(g, mark, "line", strokes, x1, y1, baseX, baseY, head);
-        // What the flags keep off: the start to the tip, and the stroke as
-        // drawn, which runs past the start when the line is shorter than
-        // its stop and its head.
+        var arrow = null;
+        if (headed) {
+          var side = head / 2;
+          arrow = g.appendChild(el("polygon", {
+            points: [
+              tipX + "," + tipY,
+              (baseX - uy * side) + "," + (baseY + ux * side),
+              (baseX + uy * side) + "," + (baseY - ux * side),
+            ].join(" "),
+            fill: tone, stroke: OUTLINE, "stroke-width": RIM * u,
+            "stroke-linejoin": "round", "data-head": "",
+          }));
+        }
+        grows(g, mark, "line", strokes, x1, y1, baseX, baseY, arrow);
+        // What the flags keep off: the start to the tip, which holds the
+        // stroke as drawn and the arrowhead.
         segments.push([x1, y1, tipX, tipY]);
-        segments.push([x1, y1, baseX, baseY]);
       }
 
       // The join: from where the actor was last drawn to this mark's circle,
@@ -484,8 +504,9 @@
         var x2 = to[0] - ux * gap, y2 = to[1] - uy * gap;
         var g = group("paths", mark, { "data-line": "join" });
         g.setAttribute("data-tip", x2 + " " + y2);
-        grows(g, mark, "join", stroke({ node: g, tone: mark.tone }, x1, y1, x2, y2, true,
-                                      mark.step),
+        grows(g, mark, "join",
+              stroke({ node: g, tone: lineTone || mark.tone }, x1, y1, x2, y2, true,
+                     mark.step),
               x1, y1, x2, y2, null);
         segments.push([x1, y1, x2, y2]);
       }

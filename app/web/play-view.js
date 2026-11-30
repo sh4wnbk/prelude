@@ -22,8 +22,11 @@
  * draws the segment's lines a little further, so each line draws itself
  * from its start to its end. A pause stops that where it is and takes away
  * a pulse still growing; a seek draws the picture at the new time, still,
- * every spoken line in full. Under prefers-reduced-motion the renderer draws
- * no pulse and every line in full, so the picture only ever jumps.
+ * every spoken line in full, and draws it again when the engine reports the
+ * position it landed on, which some report as the seek lands rather than as
+ * it starts. No frame draws while the recording is seeking. Under
+ * prefers-reduced-motion the renderer draws no pulse and every line in
+ * full, so the picture only ever jumps.
  *
  * **The screen.** The view asks for full screen and then for landscape, each
  * in its own try and catch, which is what an Android phone gives, and on
@@ -38,7 +41,11 @@
  * **Back.** Opening adds one history entry, so the back gesture, which on
  * a phone without full screen leaves the page, closes the view instead,
  * with the recording left as it is. Closing any other way takes that entry
- * away again, so a later back does not open the view.
+ * away again, so a later back does not open the view. A refresh with the
+ * view open leaves that entry behind, and the view comes back closed, so an
+ * entry of the view's own is replaced on load: without that, opening the
+ * view again would push a second entry over it, and the back from there
+ * would land on an entry the view reads as its own and close nothing.
  *
  * **The shell.** Inside `index.html` the card is in an iframe, where the
  * safe-area insets read 0, and the shell pads the frame by them. Opening
@@ -50,7 +57,9 @@
  * **Zoom.** Two fingers pinch the pitch larger or smaller, one finger drags
  * it while it is larger, and a double tap puts it back.
  *
- * **The bar.** Play and pause and the scrubber, at the bottom. While the
+ * **The bar.** Play and pause and the scrubber, at the bottom. It never
+ * covers the play: the pitch and its verge are fitted into what the bar
+ * leaves above it, while the grass still runs under it. While the
  * recording plays it hides 2 s after the last tap and a tap brings it back;
  * it never hides while paused or while a control in it has keyboard focus.
  * The collapse icon closes the view, so does Escape, and closing gives focus
@@ -192,8 +201,13 @@
       frame = 0;
       if (!isOpen || audio().paused) return;
       var ms = nowMs();
-      if (startedAt(ms) !== started) draw(ms);
-      else view.grow(ms);
+      // Mid-seek the position is unsettled and the seek draws its own
+      // picture, so a frame now would grow a line at a time the recording is
+      // about to leave.
+      if (!audio().seeking) {
+        if (startedAt(ms) !== started) draw(ms);
+        else view.grow(ms);
+      }
       frame = window.requestAnimationFrame(tick);
     }
 
@@ -239,6 +253,11 @@
                                if (!bar.hasAttribute("data-hidden")) boxes.push(boxOf(bar));
                                return boxes;
                              },
+                             // The pixels the bar covers along the bottom, so
+                             // the pitch and its verge fit above it. Its box
+                             // is there whether it shows or has faded out, so
+                             // the pitch does not resize each time it hides.
+                             below: barHeight,
                            });
       steps = view.steps;
       // The flags are measured as they are drawn, so once the body font has
@@ -248,6 +267,13 @@
           if (isOpen) draw(nowMs(), { again: true });
         }, function () {});
       }
+    }
+
+    // The pixels the bar covers along the bottom of the surface.
+    function barHeight() {
+      var box = boxOf(bar);
+      if (!box.h) return 0;
+      return Math.max(0, surface.clientHeight - box.y);
     }
 
     function boxOf(el) {
@@ -392,6 +418,16 @@
         close();
       }
     });
+
+    // A refresh with the view open leaves its entry behind, and the view
+    // comes back closed. Opening again would push a second entry over it,
+    // and the back from there would land on an entry this view reads as its
+    // own and close nothing, so the one the refresh left is replaced here.
+    try {
+      if (ours(window.history.state)) window.history.replaceState(null, "");
+    } catch (err) {
+      // An engine that refuses leaves the entry, which is what it was.
+    }
 
     function open() {
       if (isOpen || !released || !data || !card) return;
@@ -740,10 +776,16 @@
         stop();
         armHide();
       });
-      element.addEventListener("seeking", function () {
-        if (!isOpen) return;
-        draw(nowMs(), { still: true });
-        paintBar();
+      // A seek draws the picture at the new time, still, every line spoken
+      // by it in full. An engine may report the position as the seek lands
+      // rather than as it starts, so the settled position is drawn again:
+      // `seeking` can carry the position the recording is leaving.
+      ["seeking", "seeked"].forEach(function (name) {
+        element.addEventListener(name, function () {
+          if (!isOpen) return;
+          draw(nowMs(), { still: true });
+          paintBar();
+        });
       });
       ["timeupdate", "durationchange", "ended"].forEach(function (name) {
         element.addEventListener(name, function () {

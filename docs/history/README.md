@@ -13,6 +13,7 @@ that describes the repo now.
 
 | File | What is in it |
 | ---- | ------------- |
+| `docs/history/tasks_5_and_5b_the_lines_and_the_visible_screen.md` | Tasks 5 and 5b on `birds-eye`: each line growing as its segment is spoken, the paused view, the browser matrix for every fan and every state, the view fitted to the visible screen, the close button that never hides, back to close, and the wider line style |
 | `docs/history/task_4b_what_the_phone_test_found.md` | Task 4b on `birds-eye`: the rotation taken out, the pitch fitted to its own box either way up, full screen undone on closing, the zoom, the join, the shell's padding and bezel dropped while the view is open, and the play view's tests in WebKit |
 | `docs/history/task_4_the_button_and_the_play_view.md` | Task 4 on `birds-eye`: `app/web/play-view.js`, the button, the dialog, one playback, the bar, the CSS rotation and the pitch fitted above the bar |
 | `docs/history/tasks_3_3b_and_3c_the_renderer.md` | Tasks 3, 3b and 3c on `birds-eye`: `app/web/birdseye.js`, `app/web/birdseye-football.js`, the test page and its tests, the eight renders, and the recipient drawn for a completed pass |
@@ -376,6 +377,26 @@ was about work that is finished and constrains nothing further.
 | The 501 px breakpoint left as it is | Current state, The bird's-eye view, the play view; Shawn's decision |
 | The play view's tests in WebKit as well as Chromium | Current state, The bird's-eye view, the play view; widened by Task 5 to `tests/browser/test_every_fan_opens_the_play_view.py` |
 | The other screens keep the bezel on a phone held on its side | the archived record's Found, not fixed, where it still stands |
-| The bar covers the bottom of the pitch while it shows | the archived record's Found, not fixed, where it still stands |
+| The bar covers the bottom of the pitch while it shows | fixed in Task 5c: Current state, The bird's-eye view, where the fit keeps the bar's pixels out |
 | Playwright's WebKit is not Safari on an iPhone | the archived record's Found, not fixed, where it still stands |
 | Headless Chromium refuses the landscape lock | the archived record's Found, not fixed, where it still stands |
+
+### From Tasks 5 and 5b, the lines that draw themselves and the visible screen
+
+| Decision, rule or open item | Now lives |
+| --------------------------- | --------- |
+| Each line growing from its start to its end as its segment is spoken, in record order, all full by the next segment's start | Current state, The bird's-eye view |
+| Every line of every started segment drawn in full at once on opening, after a seek and under reduced motion | Current state, The bird's-eye view |
+| A paused view showing exactly the segments started by the pause time, and `Prelude.playViewPausedAt(ms)` | Current state, The bird's-eye view |
+| A circle with an X drawn above every plain circle | Current state, The bird's-eye view |
+| No expand button on a card whose `play_segments.json` or `segment_timings.json` fails | Current state, The bird's-eye view, the play view |
+| The view's box is the visual viewport, with `100svh` then `100dvh` standing in | Current state, The bird's-eye view, the play view |
+| The close button never hides, inside the insets, 44 by 44 px on a solid dark disc | Current state, The bird's-eye view, the play view |
+| Back closes the view, and closing any other way takes the entry away | Current state, The bird's-eye view, the play view; the entry a refresh leaves is replaced on load, settled in Task 5c |
+| The line style after Shawn's reference GIF: the width, the round caps, the solid head, the dashes and the glow | Current state, The bird's-eye view |
+| The matrix of every fan, every opening and every state in `tests/browser/test_every_fan_opens_the_play_view.py` | Current state, The bird's-eye view, the play view |
+| Playwright's waits poll on animation frames, which headless WebKit gives slowly on the runner | the archived record's What the work found, where it still stands |
+| A line that ends on a circle shortens when a later segment draws a circle at its end | the archived record's Found, not fixed, where it still stands |
+| A line shorter than its stop and its arrowhead puts its tip behind its start | fixed in Task 5c: Current state, The bird's-eye view, where the clearance decides what is drawn |
+| A refresh with the view open leaves its history entry behind | fixed in Task 5c: Current state, The bird's-eye view, the play view |
+| The phone test of the drawing, and headless WebKit not being Safari with toolbars | Next first action, Shawn's third phone test |

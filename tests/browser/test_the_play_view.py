@@ -16,10 +16,13 @@ lock, which is the iPhone's case. What is held:
   right at 844 by 390, with upright text and no rotation anywhere; a resize
   lays it out again without reopening; after closing no transform is left
   on the card that was not there before;
-* the pitch keeps its true shape and is as large as fits with its verge,
-  the grass covers the view, and every circle is round; inside the shell the
-  frame's safe-area padding is dropped while the view is open, the view's
-  controls sit inside the insets, and the padding comes back on closing; and
+* the pitch keeps its true shape and is as large as fits with its verge in
+  what the bar leaves above it, the grass covers the view, and every circle
+  is round; at the start of "Butcher" on 1986 `storyteller_neutral`, paused,
+  no circle, line or flag reaches into the bar, while the grass still runs
+  under it; inside the shell the frame's safe-area padding is dropped while
+  the view is open, the view's controls sit inside the insets, and the
+  padding comes back on closing; and
   in WebKit at 844 by 390 with no full screen the shell drops its bezel, the
   view's box is the viewport, and the bezel comes back on closing;
 * the circles are at least 10 px in radius, sized from the short side, and
@@ -42,7 +45,9 @@ lock, which is the iPhone's case. What is held:
   into playback after the bar has hidden;
 * back closes the view with the recording playing on, and closing by the
   button or by Escape takes the view's history entry away, so a later back
-  does not open it.
+  does not open it; a refresh with the view open leaves an entry behind,
+  which is replaced on load, so the first back after a refresh closes the
+  view.
 """
 
 import json
@@ -53,7 +58,7 @@ import pytest
 from tests.browser.conftest import (
     AUDIO_SHIM, MOMENT_CARD, PICKER, VIEWPORT, WEB, track_reads,
 )
-from tests.browser.test_birdseye import READ, clashes, meets
+from tests.browser.test_birdseye import READ, clashes, crosses, grown, meets
 
 LANDSCAPE = {"width": 844, "height": 390}
 SIZES = (VIEWPORT, LANDSCAPE)
@@ -189,6 +194,20 @@ CONTROLS = """() => {
           close: box(document.getElementById('playViewClose'))};
 }"""
 
+#: The pixels the bar covers along the bottom of the surface, and the
+#: pitch's and the bar's own edges on the page.
+BAR_COVERS = """() => {
+  const s = document.getElementById('playViewSurface');
+  const bar = document.getElementById('playViewBar').getBoundingClientRect();
+  return Math.max(0, s.getBoundingClientRect().bottom - bar.top);
+}"""
+
+EDGES = """() => {
+  const edge = (sel) => { const r = document.querySelector(sel).getBoundingClientRect();
+    return {top: r.top, bottom: r.bottom}; };
+  return {pitch: edge('#playViewSurface [data-pitch]'), bar: edge('#playViewBar')};
+}"""
+
 #: Every drawn line's rendered length and whether its stroke can be seen.
 LINES_SEEN = """() => Array.from(
   document.querySelectorAll('#playViewSurface [data-line] line')
@@ -315,17 +334,39 @@ def seek_view_to(page, ms):
     )
 
 
-def fitted_scale(size, orientation):
-    """Screen pixels per pitch unit when the pitch and its verge just fit."""
+def fitted_scale(size, orientation, below=0):
+    """Screen pixels per pitch unit when the pitch and its verge just fit in
+    what the bar leaves above them."""
     w, h = size
+    clear = max(1, h - below)
     if orientation == "across":
-        return min(w / (120 + 2 * VERGE_END), h / (80 + 2 * VERGE_SIDE))
-    return min(w / (80 + 2 * VERGE_SIDE), h / (120 + 2 * VERGE_END))
+        return min(w / (120 + 2 * VERGE_END), clear / (80 + 2 * VERGE_SIDE))
+    return min(w / (80 + 2 * VERGE_SIDE), clear / (120 + 2 * VERGE_END))
 
 
 def flags_under_a_control(drawn, controls):
     return [(flag["actor"], name) for flag in drawn["flags"]
             for name, box in controls.items() if meets(flag["box"], box)]
+
+
+def over_the_box(drawn, box):
+    """Everything drawn that reaches into `box`, in the surface's own units:
+    a circle, ring or burst by its radius, a line by its outlined stroke and
+    its arrowhead, a flag by its pill."""
+    found = []
+    for node in drawn["nodes"]:
+        around = {"x": node["cx"] - node["r"], "y": node["cy"] - node["r"],
+                  "w": 2 * node["r"], "h": 2 * node["r"]}
+        if meets(around, box):
+            found.append((node["kind"], node["id"]))
+    for line in drawn["lines"]:
+        if crosses(line["segment"], grown(box, line["half"])) or (
+                line["head"] and meets(line["head"], box)):
+            found.append((line["kind"], line["id"]))
+    for flag in drawn["flags"]:
+        if meets(flag["box"], box):
+            found.append(("flag", flag["actor"]))
+    return found
 
 
 # --- the button --------------------------------------------------------------
@@ -502,7 +543,9 @@ def test_the_pitch_keeps_its_shape_and_fills_the_view(card, viewport):
     geometry = page.evaluate(GEOMETRY)
     a, d, b, c = geometry["scale"]
     assert a == pytest.approx(d) and b == 0 and c == 0
-    scale = fitted_scale(state["size"], state["orientation"])
+    below = page.evaluate(BAR_COVERS)
+    assert below > 0
+    scale = fitted_scale(state["size"], state["orientation"], below)
     long_px, short_px = 120 * scale, 80 * scale
     pitch = state["pitch"]
     if state["orientation"] == "across":
@@ -511,10 +554,11 @@ def test_the_pitch_keeps_its_shape_and_fills_the_view(card, viewport):
     else:
         assert (pitch["w"], pitch["h"]) == (pytest.approx(short_px, abs=1),
                                             pytest.approx(long_px, abs=1))
-    # The verge: the pitch is inside the view, with grass beyond its lines.
+    # The verge: the pitch is inside what the bar leaves, with grass beyond
+    # its lines, and the grass itself still fills the view.
     assert pitch["x"] > 0 and pitch["y"] > 0
     assert pitch["x"] + pitch["w"] < state["size"][0]
-    assert pitch["y"] + pitch["h"] < state["size"][1]
+    assert pitch["y"] + pitch["h"] < state["size"][1] - below
     grass = geometry["grass"]
     assert grass["left"] <= 0.5 and grass["top"] <= 0.5
     assert grass["right"] >= state["size"][0] - 0.5
@@ -812,6 +856,31 @@ def test_every_drawn_line_has_a_length_and_a_visible_stroke(
 
 
 @pytest.mark.parametrize("viewport", SIZES)
+def test_the_bar_never_covers_the_play(card, viewport):
+    """At the start of "Butcher", paused so the bar shows, nothing drawn
+    reaches into it: the pitch and its verge are fitted into what the bar
+    leaves above them, and only the grass runs under it."""
+    page = card("3750191", listener="neutral", viewport=viewport)
+    assert page.evaluate(AUDIO)["slot"] == "storyteller_neutral"
+    assert opened(page)["barHidden"] is False
+    butcher = [n for n, one in
+               enumerate(SEGMENTS["matches"]["3750191"]["slots"]
+                         ["storyteller_neutral"]["segments"])
+               if one["said"] == "Butcher"]
+    assert butcher == [4]
+    seek_view_to(page, starts("3750191", "storyteller_neutral")[4])
+    drawn = page.evaluate(READ)
+    assert drawn["nodes"] and drawn["lines"] and drawn["flags"]
+    assert over_the_box(drawn, page.evaluate(CONTROLS)["bar"]) == []
+    edges = page.evaluate(EDGES)
+    assert edges["pitch"]["bottom"] < edges["bar"]["top"]
+    # The grass still runs under the bar, to the bottom of the view.
+    assert page.evaluate(GEOMETRY)["grass"]["bottom"] >= viewport["height"] - 0.5
+    assert page.evaluate(AUDIO)["paused"] is True
+    assert page.errors == []
+
+
+@pytest.mark.parametrize("viewport", SIZES)
 def test_no_verified_label_in_the_view(card, viewport):
     page = card("3750191", viewport=viewport)
     opened(page)
@@ -1015,6 +1084,30 @@ def test_closing_takes_the_entry_away_so_back_does_not_reopen(card, how):
     page.wait_for_timeout(300)
     assert page.evaluate("() => history.state") is None
     assert page.evaluate(VIEW_STATE)["hidden"]
+    assert "prelude_03_moment_card" in page.url
+    assert page.errors == []
+
+
+def test_a_refresh_leaves_no_entry_that_swallows_the_first_back(card):
+    """A refresh with the view open leaves the view's history entry behind,
+    and the view comes back closed. That entry is replaced on load, so
+    opening the view again and going back closes it, rather than landing on
+    the entry the refresh left and changing nothing a fan can see."""
+    page = card("3750191")
+    opened(page)
+    assert page.evaluate("() => history.state") == {"preludePlayView": True}
+    page.reload()
+    page.wait_for_function(OPEN_OFFERED)
+    page.wait_for_function(track_reads("valuemax", "v > 0"))
+    assert page.evaluate("() => history.state") is None
+    assert page.evaluate(VIEW_STATE)["hidden"]
+    opened(page)
+    assert page.evaluate("() => history.state") == {"preludePlayView": True}
+    page.evaluate(NEXT_POPSTATE, 3000)
+    page.evaluate("() => history.back()")
+    assert page.evaluate(POPPED) is True
+    page.wait_for_function("() => document.getElementById('playView').hidden")
+    assert page.evaluate("() => history.state") is None
     assert "prelude_03_moment_card" in page.url
     assert page.errors == []
 
