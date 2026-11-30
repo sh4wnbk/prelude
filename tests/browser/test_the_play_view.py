@@ -35,6 +35,8 @@ lock, which is the iPhone's case. What is held:
   meets a line, a node, another flag, the bar or the close button at any
   segment start; every drawn line has a length and a visible stroke;
 * no "Verified from play data" anywhere in the view;
+* open and playing for 3 s, the only request that leaves the page is the
+  recording;
 * the view's box is the visible part of the screen: at 414 by 715 the
   pitch's outline, the bar, the scrubber and the close button are inside the
   viewport, and with a visual viewport 715 tall in a window 896 tall (the
@@ -892,6 +894,35 @@ def test_no_verified_label_in_the_view(card, viewport):
         ".map((e) => e.getAttribute('aria-label')).join(' '); }"
     )
     assert LABEL.lower() not in shown.lower()
+
+
+# --- what the view asks for --------------------------------------------------
+
+
+#: The recording the card is playing, as the browser resolved it.
+RECORDING = """() => new Promise((done) => Prelude.whenCardPlayer((card) => done(
+  card.controls.audio.currentSrc || card.controls.audio.src)))"""
+
+
+def test_the_open_view_asks_the_network_for_nothing_but_the_recording(card):
+    """The view's own data loads with the card, so once it is open there is
+    nothing left for it to fetch: open and playing for 3 s, the only request
+    that leaves the page is the recording."""
+    page = card("3750191")
+    asked = []
+    page.on("request", lambda request: asked.append(request.url))
+    opened(page)
+    page.click("#playViewPlay")
+    page.wait_for_function(
+        "() => document.getElementById('playViewIcon').textContent === 'pause'",
+        polling=50)
+    page.wait_for_timeout(3000)
+    assert page.evaluate(AUDIO)["paused"] is False
+    recording = page.evaluate(RECORDING).split("?")[0]
+    assert recording.endswith(".mp3")
+    other = [url for url in asked if url.split("?")[0] != recording]
+    assert other == [], other
+    assert page.errors == []
 
 
 # --- the visible screen, the close button and back ---------------------------

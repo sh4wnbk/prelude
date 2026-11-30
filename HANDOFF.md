@@ -446,6 +446,11 @@ The play view, settled in Task 4 on 2026-11-28:
   through the card's own play handler and its scrubber through the card's own
   seek, both handed over by `Prelude.whenCardPlayer`. Opening and closing
   never play, pause or seek.
+- The view asks the network for nothing of its own, settled in Task 5d and
+  written into `CLAUDE.md`: `play_segments.json` and `segment_timings.json`
+  load with the card, as the scripts load, so while the view is open and
+  playing the only request that leaves the page is the recording. A later
+  source, a live feed included, reaches the view through the adapter.
 - On opening the picture is drawn at once for the recording's position, with
   no pulse. While playing it is drawn again as each segment starts, which is
   the only time a pulse grows. A pause stops that and takes away a pulse
@@ -1297,6 +1302,17 @@ the ten review renders in `docs/images/birdseye/` are drawn again, 8 of which
 changed: the two `buddy_scored` renders are a fan of the scoring side, whose
 lines were amber already.
 
+**Task 5d, two tightenings, on 2026-11-30.** The colour tests read what is
+drawn rather than what was asked for: every check of a line, an arrowhead, a
+glow, the burst, the goal frame or a circle's fill in
+`tests/browser/test_birdseye.py` now reads `getComputedStyle` on the drawn
+element and compares it with the two colours as the browser reports them,
+which a probe rect on the page answers, so nothing names a colour in the
+test file. And the view asks the network for nothing of its own:
+`CLAUDE.md` carries that rule, Current state carries it under the play view,
+and `tests/browser/test_the_play_view.py` holds the view open and playing
+for 3 s and allows one request, the recording.
+
 **Choices the spec left open.**
 
 1. The bar's pixels are kept out of the fit whether the bar shows or has
@@ -1356,11 +1372,26 @@ lines were amber already.
    again on `seeked`, and no frame draws while the recording is seeking, so a
    scrub draws every line spoken by the time it landed on in full, which is
    what Current state says a seek does. The test is unchanged.
+7. Task 5d: the colour tests were reading the attribute each element was
+   given, which a stylesheet can paint over without changing. With a rule
+   painting `[data-line] line` white added to the test page, read through
+   `getComputedStyle` they fail: 9 of the 12 colour tests, which is the six
+   that hold every line amber and the three that hold the circles and the
+   lines for each listener, with
+   `assert 'rgb(255, 255, 255)' == 'rgb(242, 179, 61)'`. The three the rule
+   does not reach, the burst and the goal frame, pass. The rule was taken off
+   again and all twelve pass.
+8. Task 5d: with a `fetch("narrations.json")` put in the view's `open`, the
+   new network test fails in both engines with that one URL, so the test
+   sees a request the view makes rather than only the ones the card made
+   before it opened.
 
 **The evidence.** At the start, on a clean tree at `ea1734e`: `2184 passed`
-and all five gates at exit 0. At the end: `2184 passed`, all five gates at
-exit 0, and the browser suite `483 passed in 1197.43s`. By file, from
-`pytest tests/browser --collect-only`, 483 in all:
+and all five gates at exit 0. At the end of Task 5c: `2184 passed`, all five
+gates at exit 0, and the browser suite `483 passed in 1197.43s`; at the end
+of Task 5d, from `5b2776c`: `2184 passed`, all five gates at exit 0, and
+the browser suite `485 passed in 1198.26s`. By file, from
+`pytest tests/browser --collect-only`, 485 in all:
 
 | File | Collected |
 | ---- | --------- |
@@ -1373,19 +1404,23 @@ exit 0, and the browser suite `483 passed in 1197.43s`. By file, from
 | `tests/browser/test_the_first_load.py` | 19 |
 | `tests/browser/test_the_label_waits.py` | 10 |
 | `tests/browser/test_the_launch_screen.py` | 63 |
-| `tests/browser/test_the_play_view.py` | 131 |
+| `tests/browser/test_the_play_view.py` | 133 |
 | `tests/browser/test_the_player_works.py` | 12 |
 
-`tests/browser/test_birdseye.py` gains 15, in Chromium only like the rest of
-that file; `tests/browser/test_the_play_view.py` gains 6, 3 in each engine.
-Both of the new play view tests were run against the code before this task
-and failed: the bar test on both engines at 844 by 390, with six things drawn
-reaching into the bar, and the refresh test on both engines, where the entry
-the refresh left still read as the view's. No tracked file changed by the
-run. `scripts/render_birdseye.py` drew the ten review renders again and 8 of
-them changed. CI for this task is the CI workflow's push run on `birds-eye`
-for the commit titled "birdseye: amber is the play, and the bar never covers
-it".
+`tests/browser/test_birdseye.py` gains 15 in Task 5c, in Chromium only like
+the rest of that file; `tests/browser/test_the_play_view.py` gains 6 in
+Task 5c and 2 in Task 5d, each in both engines. Each new play view test was
+run against the code before its own change and failed: the bar test on both
+engines at 844 by 390, with six things drawn reaching into the bar; the
+refresh test on both engines, where the entry the refresh left still read as
+the view's; and the network test on both engines, against a view with one
+`fetch` added. No tracked file changed by the run.
+`scripts/render_birdseye.py` drew the ten review renders again and 8 of them
+changed. CI for Task 5c is the CI workflow's push run on `birds-eye` for the
+commit titled "birdseye: amber is the play, and the bar never covers it",
+run 46532542347, green on `5b2776c`; CI for Task 5d is the push run for the
+commit titled "birdseye: the colour tests read what is drawn, and the view
+fetches nothing".
 
 **Found, not fixed.**
 
@@ -1400,6 +1435,14 @@ it".
 - The glow is held as present on the current segment's lines and absent on
   earlier ones, amber and wider than the line; how soft it looks is not
   tested.
+- Task 5d read six kinds of drawn colour as the browser reports them: the
+  line, the arrowhead, the glow, the burst, the goal frame and a circle's
+  fill. The beat ring's stroke, the pulse, and a flag's pill, border, stem
+  and text are still read as the attribute they were given, so a stylesheet
+  could paint over one of those without a test seeing it.
+- The network test allows the recording and nothing else, which is the view
+  open and playing on the moment card. It does not cover the view inside the
+  shell's iframe, where the card is a frame of `index.html`.
 - The standing note at the top of Current state is written as "until
   `PRELUDE_KEEPALIVE` reads `on`", and the variable now reads `on`. The note
   is left as it is because item 4 of the submission checklist, Shawn's check

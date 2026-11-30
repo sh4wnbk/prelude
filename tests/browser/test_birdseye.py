@@ -21,7 +21,10 @@ What is held, for every slot of both matches:
 * amber is the play: in every slot every line, arrowhead, glow and burst is
   amber, and the goal frame with them, while a circle is plain for the
   scoring side and crossed for the other, filled amber for the listener's own
-  side and chalk for everyone else, so a neutral listener gets chalk circles;
+  side and chalk for everyone else, so a neutral listener gets chalk circles.
+  Every colour here is the one the browser reports for the drawn element,
+  through `getComputedStyle`, not the attribute it was given, so a stylesheet
+  that paints over it fails the test;
 * no arrowhead tip lies behind its line's start, in any slot;
 * one flag per named player, its text the slot's `names` with no digit, and
   no flag meeting a line, a node or another flag, finished or at any segment
@@ -80,8 +83,27 @@ SPORT_WORDS = ("pitch", "ball", "goal", "shot", "player", "football", "soccer")
 LABEL = "Verified from play data"
 DI_MARIA = "Ángel Fabián Di María Hernández"
 
-#: The adapter's two colours, read off the page rather than written here.
+#: The adapter's two colours, read off the page rather than written here:
+#: the values it hands the renderer.
 TONES = "() => [Prelude.birdseyeFootball.AMBER, Prelude.birdseyeFootball.CHALK]"
+
+#: The same two as the browser reports them once drawn, which is what every
+#: check of a drawn colour is held to. A rect is painted with each and read
+#: back through `getComputedStyle`, so the comparison is the browser's own
+#: form (`rgb(...)`) and no colour is written down here.
+DRAWN_TONES = """() => {
+  const svg = document.querySelector('svg');
+  const probe = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  svg.appendChild(probe);
+  const asDrawn = (colour) => {
+    probe.setAttribute('fill', colour);
+    return getComputedStyle(probe).fill;
+  };
+  const seen = [asDrawn(Prelude.birdseyeFootball.AMBER),
+                asDrawn(Prelude.birdseyeFootball.CHALK)];
+  probe.remove();
+  return seen;
+}"""
 
 #: What one picture drew, read off the DOM: every element carrying a mark id,
 #: each node with its centre and the box it draws in, each line with its
@@ -108,6 +130,10 @@ READ = """() => {
                     actor: child.getAttribute('data-actor'),
                     crossed: child.getAttribute('data-crossed'),
                     tone: child.getAttribute('data-tone'),
+                    fill: (() => {
+                      const shape = child.querySelector('circle:not([data-glow])');
+                      return shape ? getComputedStyle(shape).fill : null;
+                    })(),
                     opacity: Number(child.getAttribute('opacity')),
                     cx: Number(child.getAttribute('data-cx')),
                     cy: Number(child.getAttribute('data-cy')),
@@ -155,7 +181,7 @@ PLAYED = """(ms) => {
 FRAMES = """() => Object.fromEntries(
   [...document.querySelectorAll('[data-goal-frame]')].map((frame) => [
     frame.getAttribute('data-goal-frame'),
-    {stroke: frame.getAttribute('stroke'),
+    {stroke: getComputedStyle(frame).stroke,
      lit: frame.hasAttribute('data-highlighted'),
      opacity: getComputedStyle(frame).opacity}]))"""
 
@@ -360,14 +386,14 @@ def test_the_burst_and_the_goal_frame_are_amber_for_every_listener(
     mount, listener,
 ):
     page = mount("3750191", "storyteller_neutral", listener=listener)
-    amber, chalk = page.evaluate(TONES)
+    amber, chalk = page.evaluate(DRAWN_TONES)
     times = starts("3750191", "storyteller_neutral")
     page.evaluate(DRAWN, times[0])
     before = page.evaluate(FRAMES)
     assert not before["left"]["lit"] and not before["right"]["lit"]
     assert before["right"]["stroke"] != amber
     drawn = page.evaluate(DRAWN, times[-1])
-    assert [n["tone"] for n in drawn["nodes"] if n["kind"] == "burst"] == [amber]
+    assert [n["fill"] for n in drawn["nodes"] if n["kind"] == "burst"] == [amber]
     frames = page.evaluate(FRAMES)
     assert (frames["right"]["stroke"], frames["right"]["lit"]) == (amber, True)
     assert frames["left"]["lit"] is False
@@ -901,7 +927,7 @@ LINE_STYLE = """() => {
   const stroke = (l) => l && {
     width: Number(l.getAttribute('stroke-width')) * k,
     cap: l.getAttribute('stroke-linecap'),
-    stroke: l.getAttribute('stroke'),
+    stroke: getComputedStyle(l).stroke,
     dash: (l.getAttribute('stroke-dasharray') || '').split(' ').filter(Boolean)
       .map((d) => Number(d) * k)};
   const box = svg.getBoundingClientRect();
@@ -914,7 +940,7 @@ LINE_STYLE = """() => {
         const mid = [(p[1][0] + p[2][0]) / 2, (p[1][1] + p[2][1]) / 2];
         shape = {length: Math.hypot(p[0][0] - mid[0], p[0][1] - mid[1]) * k,
                  width: Math.hypot(p[1][0] - p[2][0], p[1][1] - p[2][1]) * k,
-                 fill: head.getAttribute('fill')};
+                 fill: getComputedStyle(head).fill};
       }
       const body = g.querySelector('line:not([data-under]):not([data-glow])');
       const tip = (g.getAttribute('data-tip') || '').split(' ').map(Number);
@@ -1003,7 +1029,7 @@ def test_every_drawn_line_is_amber(mount, match_id, slot):
     """Every line, arrowhead and glow is amber, whoever is listening, and so
     are the burst and the goal frame once the Shot is drawn."""
     page = mount(match_id, slot)
-    amber, chalk = page.evaluate(TONES)
+    amber, chalk = page.evaluate(DRAWN_TONES)
     seen = None
     for ms in starts(match_id, slot):
         drawn = page.evaluate(DRAWN, ms)
@@ -1014,10 +1040,10 @@ def test_every_drawn_line_is_amber(mount, match_id, slot):
                 assert line["head"]["fill"] == amber, (ms, line)
             if line["glow"]:
                 assert line["glow"]["stroke"] == amber, (ms, line)
-        bursts = [node["tone"] for node in drawn["nodes"] if node["kind"] == "burst"]
+        bursts = [node["fill"] for node in drawn["nodes"] if node["kind"] == "burst"]
         assert set(bursts) <= {amber}, ms
     assert seen["lines"]
-    assert [node["tone"] for node in drawn["nodes"] if node["kind"] == "burst"] == [amber]
+    assert [node["fill"] for node in drawn["nodes"] if node["kind"] == "burst"] == [amber]
     frames = page.evaluate(FRAMES)
     assert (frames["right"]["stroke"], frames["right"]["lit"]) == (amber, True)
     assert page.errors == []
@@ -1031,7 +1057,7 @@ def test_the_circles_carry_the_side_and_the_lines_stay_amber(mount, listener):
     records = SEGMENTS["matches"]["3750191"]["records"]
     scorer = records[the_goal("3750191")]["team"]
     page = mount("3750191", "storyteller_neutral", listener=listener)
-    amber, chalk = page.evaluate(TONES)
+    amber, chalk = page.evaluate(DRAWN_TONES)
     drawn = page.evaluate(DRAWN, starts("3750191", "storyteller_neutral")[-1])
     dots = [node for node in drawn["nodes"] if node["kind"] == "dot"]
     assert dots
@@ -1041,7 +1067,7 @@ def test_the_circles_carry_the_side_and_the_lines_stay_amber(mount, listener):
         sides.add(team)
         assert dot["crossed"] == ("false" if team == scorer else "true"), dot
         wanted = amber if listener and team == listener else chalk
-        assert dot["tone"] == wanted, dot
+        assert dot["fill"] == wanted, dot
     assert sides == {"Argentina", "England"}
     lines = page.evaluate(LINE_STYLE)["lines"]
     assert lines and {line["over"]["stroke"] for line in lines} == {amber}

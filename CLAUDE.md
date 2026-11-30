@@ -75,6 +75,10 @@ the segment contract, and nothing else: a change that reaches past either, to
 a vendor's API, a named feed or one voice, goes behind the adapter or the
 contract instead, or stops and asks.
 
+The view makes no network request of its own while open or playing; its data
+loads with the card, and any later source, a live feed included, reaches it
+through the adapter.
+
 ## Docs describe only code that exists
 
 Every document in this repo (`README.md`, `HANDOFF.md`, anything in `docs/`)
