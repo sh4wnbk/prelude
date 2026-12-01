@@ -33,7 +33,8 @@ lock, which is the iPhone's case. What is held:
   nothing outside the view stops a pinch;
 * the flags use the body font, and for all six slots at both sizes no flag
   meets a line, a node, another flag, the bar or the close button at any
-  segment start; every drawn line has a length and a visible stroke;
+  segment start; every drawn line shows a shaft or an arrowhead, with a
+  visible stroke;
 * no "Verified from play data" anywhere in the view;
 * open and playing for 3 s, the only request that leaves the page is the
   recording;
@@ -210,15 +211,21 @@ EDGES = """() => {
   return {pitch: edge('#playViewSurface [data-pitch]'), bar: edge('#playViewBar')};
 }"""
 
-#: Every drawn line's rendered length and whether its stroke can be seen.
+#: Every drawn line's rendered shaft, the arrowhead on its group if there is
+#: one, and whether its stroke can be seen. The shaft runs from the line's
+#: start to the arrowhead's base, so a line only a little longer than its own
+#: head has almost no shaft left and the head is what shows.
 LINES_SEEN = """() => Array.from(
   document.querySelectorAll('#playViewSurface [data-line] line')
 ).map((line) => {
   const box = line.getBoundingClientRect();
   const style = getComputedStyle(line);
+  const head = line.parentNode.querySelector('[data-head]');
+  const headBox = head ? head.getBoundingClientRect() : null;
   return {
     kind: line.parentNode.getAttribute('data-line'),
     length: Math.hypot(box.width, box.height),
+    head: headBox ? Math.hypot(headBox.width, headBox.height) : 0,
     stroke: style.stroke,
     width: parseFloat(style.strokeWidth),
     opacity: parseFloat(style.strokeOpacity) * parseFloat(getComputedStyle(line.parentNode).opacity),
@@ -851,10 +858,14 @@ def test_every_drawn_line_has_a_length_and_a_visible_stroke(
     lines = page.evaluate(LINES_SEEN)
     assert lines
     for line in lines:
-        assert line["length"] > 1, line
+        # A shaft a fan can see, or an arrowhead where the clearance left
+        # barely more than one: the head is three times the line's width
+        # long, so a short line is drawn as an arrow with almost no shaft.
+        assert line["length"] > 1 or line["head"] > 1, line
         assert line["stroke"] not in ("none", "", "transparent"), line
         assert line["width"] > 0 and line["opacity"] > 0, line
         assert line["display"] != "none" and line["visibility"] == "visible", line
+    assert any(line["length"] > 1 for line in lines)
 
 
 @pytest.mark.parametrize("viewport", SIZES)

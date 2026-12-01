@@ -36,8 +36,8 @@
  * Sizes are screen pixels, turned into the surface's units each time a
  * picture is drawn. The circles are sized from the surface's short side, and
  * never smaller than 10 px in radius; rings, bursts and pulses follow them.
- * A line is 1.2% of the short side wide (4.68 px at 390), and never under
- * 4 px, with round caps; its arrowhead is solid, three times its width long
+ * A line is 2% of the short side wide (7.8 px at 390), and never under
+ * 6 px, with round caps; its arrowhead is solid, three times its width long
  * and wide; a dashed line has the same width, and its dashes and gaps are
  * multiples of it. Every line, ring and circle has a thin dark outline. A
  * line that ends on a drawn circle or ring stops at its radius plus 4px, so
@@ -55,7 +55,7 @@
  * still growing. The current step's marks, and the flags
  * of the actors in it, are at full opacity, and its lines glow; earlier
  * circles, rings, bursts and flags at 60%, in their own colours, and earlier
- * lines at 40%, at the same width. When the
+ * lines at 60% as well, at the same width. When the
  * current step changes, a pulse grows on the point it ends at, except in a
  * still picture and under prefers-reduced-motion.
  *
@@ -88,8 +88,9 @@
   var NS = "http://www.w3.org/2000/svg";
   var OUTLINE = "#0b140d";
   var PILL = "#111813";
-  //: Earlier lines, and earlier circles, rings, bursts and flags.
-  var LINES_EARLIER = 0.4;
+  //: Earlier lines, and earlier circles, rings, bursts and flags: one
+  //: opacity for everything drawn before the current step.
+  var LINES_EARLIER = 0.6;
   var NODES_EARLIER = 0.6;
   var made = 0;
 
@@ -98,8 +99,8 @@
   //: less than LINE_MIN; its arrowhead is HEAD_TIMES its width long and
   //: wide, and a dashed line's dashes and gaps are these multiples of it
   //: (with round caps a dash shows one width longer and a gap one shorter).
-  var LINE_SHARE = 0.012;
-  var LINE_MIN = 4;
+  var LINE_SHARE = 0.02;
+  var LINE_MIN = 6;
   var HEAD_TIMES = 3;
   var DASH_TIMES = 2.2;
   var GAP_TIMES = 2.6;

@@ -29,7 +29,7 @@ What is held, for every slot of both matches:
 * one flag per named player, its text the slot's `names` with no digit, and
   no flag meeting a line, a node or another flag, finished or at any segment
   start; Di María's flag at "set up Di María";
-* earlier circles and flags at 60% and earlier lines at 40%, the current
+* earlier circles, flags and lines all at 60%, the current
   circles glowing, and a dashed join from each 1986 `buddy_scored` dribble
   to the next, with none in 2022;
 * the grass covering the viewport at one scale on both axes;
@@ -43,7 +43,7 @@ What is held, for every slot of both matches:
   wide (never under 4 px, held at 300 by 240) with round caps and its dark
   outline, each arrowhead solid and three times the width long and wide,
   dashed lines the same width with dashes and gaps 2.2 and 2.6 times it,
-  the current segment's lines glowing and earlier ones at 40% at the same
+  the current segment's lines glowing and earlier ones at 60% at the same
   width;
 * no sport word in the renderer and no "Verified from play data" in the view.
 """
@@ -584,7 +584,7 @@ def test_a_dashed_line_joins_each_1986_buddy_scored_dribble_to_the_next(mount):
             "(id) => document.querySelector('[data-line=\"join\"][data-mark=\"' + id + '\"] line')"
             ".getAttribute('stroke-dasharray')", second)
         assert dashed
-        assert joins[second]["opacity"] in (0.4, 1)
+        assert joins[second]["opacity"] in (0.6, 1)
 
 
 def test_a_join_is_drawn_only_between_one_players_positions(mount):
@@ -678,7 +678,7 @@ def test_mid_play_earlier_circles_are_at_60_and_earlier_lines_at_40(mount):
     for node in drawn["nodes"]:
         assert node["opacity"] == (1 if steps[node["id"]] == 4 else 0.6), node["id"]
     for line in drawn["lines"]:
-        assert line["opacity"] == (1 if steps[line["id"]] == 4 else 0.4), line["id"]
+        assert line["opacity"] == (1 if steps[line["id"]] == 4 else 0.6), line["id"]
     assert any(steps[line["id"]] < 4 for line in drawn["lines"])
     flags = {flag["actor"]: flag["opacity"] for flag in drawn["flags"]}
     assert flags["Terry Butcher"] == 1
@@ -913,8 +913,8 @@ def test_at_the_1986_butcher_duel_the_x_is_above_maradonas_circle(mount):
 #: The line style the renderer is held to, in screen pixels: a share of the
 #: surface's short side with a floor, the arrowhead a multiple of the width,
 #: and a dash and a gap multiples of it.
-LINE_SHARE = 0.012
-LINE_MIN = 4
+LINE_SHARE = 0.02
+LINE_MIN = 6
 HEAD_TIMES = 3
 DASH_TIMES = (2.2, 2.6)
 
@@ -989,15 +989,15 @@ def check_line_style(seen, current):
             assert line["opacity"] == 1 and line["glow"] is not None, line
             assert line["glow"]["width"] > width and line["glow"]["cap"] == "round", line
         else:
-            assert line["opacity"] == 0.4 and line["glow"] is None, line
+            assert line["opacity"] == 0.6 and line["glow"] is None, line
 
 
 @pytest.mark.parametrize("match_id,slot", EVERY_SLOT)
 def test_the_lines_are_wide_round_and_the_current_ones_glow(mount, match_id, slot):
-    """At 844 by 390 a line is 1.2% of the short side wide with round caps
+    """At 844 by 390 a line is 2% of the short side wide with round caps
     and its dark outline; an arrowhead is solid, three times the width long
     and wide; a dashed line has the same width and dashes in proportion; the
-    current segment's lines glow, and earlier ones are at 40% at the same
+    current segment's lines glow, and earlier ones are at 60% at the same
     width."""
     page = mount(match_id, slot)
     for ms in starts(match_id, slot):
@@ -1005,12 +1005,12 @@ def test_the_lines_are_wide_round_and_the_current_ones_glow(mount, match_id, slo
         seen = page.evaluate(LINE_STYLE)
         if seen["lines"]:
             check_line_style(seen, drawn["current"])
-    assert expected_width(seen["short"]) == pytest.approx(4.68)
+    assert expected_width(seen["short"]) == pytest.approx(7.8)
     assert page.errors == []
 
 
-def test_a_line_is_never_under_4_px(mount):
-    """On a surface whose short side gives under 4 px, the line is 4 px."""
+def test_a_line_is_never_under_6_px(mount):
+    """On a surface whose short side gives under 6 px, the line is 6 px."""
     page = mount("3750191", "buddy_scored")
     page.set_viewport_size({"width": 300, "height": 240})
     page.wait_for_function("() => document.querySelector('svg').clientHeight === 240")

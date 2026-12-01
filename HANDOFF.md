@@ -344,16 +344,18 @@ picture's dark chalkboard.
   pixels, turned into the surface's units each time a picture is drawn. A circle's radius is 3%
   of the view's short side and never less than 10 px; a ring is 1.7 times
   it and the burst 2.6 times.
-- Line style, settled in Task 5b after a reference GIF Shawn shared: a line
-  is 1.2% of the view's short side wide (4.68 px at 390) and never under
-  4 px, with round caps and the dark outline kept, one pixel each side. Its
+- Line style, settled in Task 5b after a reference GIF Shawn shared and made
+  heavier in Task 5e: a line is 2% of the view's short side wide (7.8 px at
+  390) and never under 6 px, with round caps and the dark outline kept, one
+  pixel each side. Its
   arrowhead is a solid filled triangle three times the line's width long
   and wide. A dashed line (an actor path or a join) has the same width, and
   its dashes and gaps are 2.2 and 2.6 times the width, which round caps show
   as about 3.2 and 1.6. The current segment's lines glow: a copy twice the
   width at 60% opacity, blurred behind the line and growing with it, under
   a filter measured over the whole view because a level line's own box has
-  no height. Earlier lines are at 40% at the same width. A line not yet
+  no height. Earlier lines are at 60% at the same width, the same as earlier
+  circles, rings, bursts and flags, settled in Task 5e. A line not yet
   started is hidden, because a round cap on a line of no length is a dot.
   How lines grow is unchanged. Flags keep off a line's stroke as drawn as
   well as from its start to its tip.
@@ -376,9 +378,9 @@ picture's dark chalkboard.
 - The current segment is the latest one started that draws at least one
   record; a segment that draws none never becomes current, so the finished
   picture is current at the Shot. It is drawn at full opacity with its
-  players' flags, and its circles and lines glow. Earlier circles, rings,
-  bursts and flags are at 60% in their own colours, and earlier lines at
-  40% at the same width. When a
+  players' flags, and its circles and lines glow. Everything drawn before it
+  is at 60%: earlier circles, rings, bursts and flags in their own colours,
+  and earlier lines at the same width. When a
   segment starts, a pulse grows on the node it ends at, and there is none
   under prefers-reduced-motion.
 - Lines draw themselves, settled in Task 5: as a segment starts while the
@@ -1302,6 +1304,23 @@ the ten review renders in `docs/images/birdseye/` are drawn again, 8 of which
 changed: the two `buddy_scored` renders are a fan of the scoring side, whose
 lines were amber already.
 
+**Task 5e, heavier lines, on 2026-11-30.** A line is 2% of the view's short
+side wide and never under 6 px, where it was 1.2% and 4 px: 7.8 px at 390
+rather than 4.68, with the arrowhead, the dashes, the glow and the dark
+outline all scaling off the width as before. Earlier lines are at 60%, the
+same as earlier circles, rings, bursts and flags, where they were at 40%;
+the current segment's lines are unchanged, full with their glow. The tests
+that pin the width and the opacity carry the new values, the flag-clearance
+tests pass unchanged in all six slots at every segment start and at both
+sizes, and the ten review renders are drawn again, all ten of them changed.
+A wider line has a longer arrowhead, three times its width, and a line only
+a little longer than that head has almost no shaft left: in the play view at
+844 by 390, two 1986 lines are drawn as an arrowhead with a shaft under a
+pixel, which `test_every_drawn_line_has_a_length_and_a_visible_stroke` asked
+to be over one. The shaft that is left sits inside the player's circle and
+the arrowhead is what a fan sees, so the test now asks each line for a shaft
+or an arrowhead, and for at least one line with a shaft.
+
 **Task 5d, two tightenings, on 2026-11-30.** The colour tests read what is
 drawn rather than what was asked for: every check of a line, an arrowhead, a
 glow, the burst, the goal frame or a circle's fill in
@@ -1390,7 +1409,11 @@ for 3 s and allows one request, the recording.
 and all five gates at exit 0. At the end of Task 5c: `2184 passed`, all five
 gates at exit 0, and the browser suite `483 passed in 1197.43s`; at the end
 of Task 5d, from `5b2776c`: `2184 passed`, all five gates at exit 0, and
-the browser suite `485 passed in 1198.26s`. By file, from
+the browser suite `485 passed in 1198.26s`; at the end of Task 5e, from
+`29e937c`: `2184 passed`, all five gates at exit 0, and the browser suite
+`485 passed in 1239.58s`. The first full browser run of Task 5e was
+`4 failed, 481 passed`, which is the shaft the wider head left, above. By
+file, from
 `pytest tests/browser --collect-only`, 485 in all:
 
 | File | Collected |
@@ -1420,7 +1443,9 @@ changed. CI for Task 5c is the CI workflow's push run on `birds-eye` for the
 commit titled "birdseye: amber is the play, and the bar never covers it",
 run 46532542347, green on `5b2776c`; CI for Task 5d is the push run for the
 commit titled "birdseye: the colour tests read what is drawn, and the view
-fetches nothing".
+fetches nothing", run 46541293604, green on `29e937c`; CI for Task 5e is the
+push run for the commit titled "birdseye: heavier lines, and earlier ones at
+60%".
 
 **Found, not fixed.**
 
